@@ -391,6 +391,13 @@ export interface TranslationSchema {
   search_video: string;
   no_video_found: string;
   sync_complete: string;
+  tts_voice_title: string;
+  tts_voice_download_msg: string;
+  tts_download: string;
+  tts_phone_voice: string;
+  tts_downloading: string;
+  tts_download_failed: string;
+  tts_read_error: string;
   sync_failed: string;
   user_name: string;
   location_city: string;

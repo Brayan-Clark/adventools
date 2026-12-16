@@ -1,6 +1,8 @@
 import { Stack, router } from 'expo-router';
 import { ChevronLeft, Calendar, Share2, WifiOff, RefreshCw, Bookmark, Heart, Clock, Volume2, Square, Edit, BookOpen } from 'lucide-react-native';
-import * as Speech from 'expo-speech';
+import { readAloud, stopReading } from '../../lib/tts/reader';
+import { isMgVocaInstalled, downloadMgVoca } from '../../lib/tts/mgvoca';
+import { useAlert } from '../../lib/alert-context';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, TouchableOpacity, View, Share, Alert, Image, ImageBackground, Dimensions, StatusBar, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -37,6 +39,9 @@ export default function MofonainaScreen() {
   const selectedItemOffset = useRef(0);
   const [isConnected, setIsConnected] = useState<boolean | null>(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  // Téléchargement de la voix malgache : progression 0…1, ou null.
+  const [voiceProgress, setVoiceProgress] = useState<number | null>(null);
+  const { showAlert } = useAlert();
   const [favorites, setFavorites] = useState<string[]>([]);
   const [sentenceHighlights, setSentenceHighlights] = useState<Record<string, string>>({});
   const [abbreviations, setAbbreviations] = useState<Record<string, string>>({});
@@ -344,33 +349,62 @@ export default function MofonainaScreen() {
     return phonetic;
   };
 
+  const readOptions = {
+    onDone: () => setIsSpeaking(false),
+    onError: (message: string) => {
+      setIsSpeaking(false);
+      showToast(`${t('tts_read_error')} : ${message}`, 'error');
+    },
+  };
+
+  // Lecture avec la voix malgache MG-Voca (téléchargée une fois) ; sinon, à
+  // la demande, l'ancienne méthode : la voix française du téléphone sur une
+  // transcription approchée.
   const toggleTTS = async () => {
     if (isSpeaking) {
-      Speech.stop();
+      stopReading();
       setIsSpeaking(false);
       return;
     }
-    
-    if (mofonaina) {
-      const textToRead = `${mofonaina.lohateny_andro}. ${mofonaina.andininy_soratra_masina}. ${mofonaina.toerana_soratra_masina}. ${mofonaina.mofon_aina}`;
-      const phoneticText = transliterateMalagasyForFrenchTTS(textToRead);
-      
+    if (!mofonaina || voiceProgress !== null) return;
+    const parts = [mofonaina.lohateny_andro, mofonaina.andininy_soratra_masina, mofonaina.toerana_soratra_masina, mofonaina.mofon_aina];
+    const readMalagasy = () => {
       setIsSpeaking(true);
-      Speech.speak(phoneticText, {
-        language: 'fr-FR',
-        pitch: 1.0,
-        rate: 0.85, // Légèrement plus lent pour une meilleure diction
-        onDone: () => setIsSpeaking(false),
-        onStopped: () => setIsSpeaking(false),
-        onError: () => setIsSpeaking(false)
-      });
+      readAloud(parts, { lang: 'mg', ...readOptions });
+    };
+    const readWithPhone = () => {
+      setIsSpeaking(true);
+      readAloud([transliterateMalagasyForFrenchTTS(parts.join('. '))], { lang: 'fr', rate: 0.85, ...readOptions });
+    };
+    if (await isMgVocaInstalled()) {
+      readMalagasy();
+      return;
     }
+    showAlert({
+      title: t('tts_voice_title'),
+      message: t('tts_voice_download_msg'),
+      type: 'info',
+      confirmText: t('tts_download'),
+      cancelText: t('tts_phone_voice'),
+      onCancel: readWithPhone,
+      onConfirm: async () => {
+        setVoiceProgress(0);
+        try {
+          await downloadMgVoca((f) => setVoiceProgress(f));
+          setVoiceProgress(null);
+          readMalagasy();
+        } catch (err) {
+          setVoiceProgress(null);
+          showToast(`${t('tts_download_failed')} : ${String((err as Error)?.message || err)}`, 'error');
+        }
+      },
+    });
   };
 
   // Ensure TTS stops when unmounting
   useEffect(() => {
     return () => {
-      Speech.stop();
+      stopReading();
     };
   }, []);
 
@@ -457,7 +491,9 @@ export default function MofonainaScreen() {
               <View className="absolute -top-1 -right-1 bg-blue-500 rounded-full px-1 py-0.5 border border-slate-900 z-10">
                 <Text className="text-[6px] font-black text-white">BETA</Text>
               </View>
-              {isSpeaking ? (
+              {voiceProgress !== null ? (
+                 <Text className="text-[9px] font-black text-white">{Math.round(voiceProgress * 100)}%</Text>
+              ) : isSpeaking ? (
                  <Square size={14} color="#ec4899" fill="#ec4899" />
               ) : (
                  <Volume2 size={18} color="#f8fafc" />
