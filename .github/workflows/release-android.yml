@@ -90,7 +90,8 @@ jobs:
       - name: Construire l'APK signé
         working-directory: android
         run: |
-          ./gradlew app:assembleRelease -x lint -x test --no-daemon \
+          df -h / | tail -1
+          ./gradlew app:assembleRelease -x lint -x test --no-daemon --stacktrace \
             -PADVENTOOLS_STORE_FILE=release.keystore \
             -PADVENTOOLS_STORE_PASSWORD='${{ secrets.ANDROID_KEYSTORE_PASSWORD }}' \
             -PADVENTOOLS_KEY_ALIAS='${{ secrets.ANDROID_KEY_ALIAS }}' \
