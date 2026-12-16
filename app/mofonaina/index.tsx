@@ -355,6 +355,7 @@ export default function MofonainaScreen() {
       setIsSpeaking(false);
       showToast(`${t('tts_read_error')} : ${message}`, 'error');
     },
+    onWarning: (message: string) => showToast(`${t('tts_voice_title')} : ${message}`, 'info'),
   };
 
   // Lecture avec la voix malgache MG-Voca (téléchargée une fois) ; sinon, à
@@ -370,7 +371,7 @@ export default function MofonainaScreen() {
     const parts = [mofonaina.lohateny_andro, mofonaina.andininy_soratra_masina, mofonaina.toerana_soratra_masina, mofonaina.mofon_aina];
     const readMalagasy = () => {
       setIsSpeaking(true);
-      readAloud(parts, { lang: 'mg', ...readOptions });
+      readAloud(parts, { lang: 'mg', speaker: globalSettings.mgVoice ?? 0, ...readOptions });
     };
     const readWithPhone = () => {
       setIsSpeaking(true);

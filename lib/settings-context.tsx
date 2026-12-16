@@ -21,6 +21,8 @@ type AppSettings = {
   studyReminderTime: string;
   studyReminderLeadMinutes: number;
   profile_eds_class?: string;
+  /** Voix malgache MG-Voca : 0 = femme (Vehivavy), 1 = homme (Lehilahy). */
+  mgVoice: 0 | 1;
 };
 
 type SettingsContextType = {
@@ -46,6 +48,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   studyReminderEnabled: false,
   studyReminderTime: '07:00',
   studyReminderLeadMinutes: 0,
+  mgVoice: 0,
 };
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);

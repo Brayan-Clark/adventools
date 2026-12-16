@@ -12,7 +12,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Speech from 'expo-speech';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
-import { isMgVocaInstalled, synthesizeMg, mgVocaSampleRate } from './mgvoca';
+import { isMgVocaInstalled } from './mgvoca';
 import { splitForSpeech, wavBytes, toBase64 } from './text';
 
 export interface ReadOptions {
@@ -21,9 +21,13 @@ export interface ReadOptions {
   /** Voix MG-Voca : 0 = femme, 1 = homme. */
   speaker?: 0 | 1;
   rate?: number;
+  /** Malagasy sans la voix MG-Voca : ne pas lire (au lieu de la voix du téléphone). */
+  mgOnly?: boolean;
   onItem?: (index: number) => void;
   onDone?: () => void;
   onError?: (message: string) => void;
+  /** La voix malgache n'a pas pu servir : la lecture continue avec celle du téléphone. */
+  onWarning?: (message: string) => void;
 }
 
 let run = 0; // numéro de la lecture en cours ; tout changement l'interrompt
@@ -74,8 +78,11 @@ function playFile(uri: string, me: number): Promise<void> {
   });
 }
 
-async function readWithMgVoca(items: string[], opts: ReadOptions, me: number): Promise<void> {
-  const rate = await mgVocaSampleRate();
+type Engine = typeof import('./mgvoca-engine');
+
+async function readWithMgVoca(engine: Engine, items: string[], opts: ReadOptions, me: number): Promise<void> {
+  const { synthesizeMg } = engine;
+  const rate = await engine.mgVocaSampleRate();
   const speaker = opts.speaker ?? 0;
   // File de morceaux : chaque phrase garde le numéro de son passage.
   const queue = items.flatMap((text, item) => splitForSpeech(text).map((sentence) => ({ sentence, item })));
@@ -134,8 +141,20 @@ export async function readAloud(items: string[], opts: ReadOptions): Promise<voi
   finishPlayback = () => {};
   try {
     await setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
-    if (opts.lang === 'mg' && (await isMgVocaInstalled())) await readWithMgVoca(texts, opts, me);
-    else await readWithPhone(texts, opts, me);
+    // Le moteur n'est chargé qu'ici : s'il manque ou échoue, la voix du
+    // téléphone prend le relais (et l'écran reste en vie).
+    let engine: Engine | null = null;
+    if (opts.lang === 'mg' && (await isMgVocaInstalled())) {
+      try {
+        engine = await import('./mgvoca-engine');
+        await engine.mgVocaSampleRate();
+      } catch (err) {
+        engine = null;
+        opts.onWarning?.(String((err as Error)?.message || err));
+      }
+    }
+    if (engine) await readWithMgVoca(engine, texts, opts, me);
+    else if (opts.lang !== 'mg' || !opts.mgOnly) await readWithPhone(texts, opts, me);
     if (me === run) opts.onDone?.();
   } catch (err) {
     if (me === run) opts.onError?.(String((err as Error)?.message || err));

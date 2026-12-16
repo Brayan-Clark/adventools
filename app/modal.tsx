@@ -6,6 +6,8 @@ import { useSettings } from '@/lib/settings-context';
 import { useToast } from '@/lib/toast-context';
 import { useAlert } from '@/lib/alert-context';
 import { clearHistory } from '@/lib/user-storage';
+import { isMgVocaInstalled, downloadMgVoca, removeMgVoca } from '@/lib/tts/mgvoca';
+import { readAloud, stopReading } from '@/lib/tts/reader';
 import { getSsCategories, resolveSsCategory } from '@/lib/sabbath-school';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
@@ -31,7 +33,8 @@ import {
   User,
   X,
   Bell,
-  Clock
+  Clock,
+  Volume2
 } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Modal, Platform, KeyboardAvoidingView, ScrollView, Switch, TextInput, TouchableOpacity, View } from 'react-native';
@@ -56,6 +59,42 @@ export default function Settings() {
   } = useTranslation();
   const { showToast } = useToast();
   const { showAlert } = useAlert();
+  // Voix malgache (MG-Voca) : présente sur le téléphone ? Téléchargement : 0…1.
+  const [mgVoiceReady, setMgVoiceReady] = useState<boolean | null>(null);
+  const [mgVoiceProgress, setMgVoiceProgress] = useState<number | null>(null);
+  useEffect(() => {
+    isMgVocaInstalled().then(setMgVoiceReady).catch(() => setMgVoiceReady(false));
+  }, []);
+  const tryMgVoice = (speaker: 0 | 1) => {
+    readAloud([t('tts_voice_try')], { lang: 'mg', speaker });
+  };
+  const onMgVoiceStatus = () => {
+    if (mgVoiceProgress !== null) return;
+    if (mgVoiceReady) {
+      showAlert({
+        title: t('tts_voice_section'),
+        message: t('tts_voice_remove_msg'),
+        type: 'error',
+        confirmText: t('delete'),
+        cancelText: t('cancel'),
+        onConfirm: async () => {
+          stopReading();
+          await removeMgVoca();
+          setMgVoiceReady(false);
+          showToast(t('tts_voice_removed'), 'success');
+        },
+      });
+      return;
+    }
+    setMgVoiceProgress(0);
+    downloadMgVoca((f) => setMgVoiceProgress(f))
+      .then(() => {
+        setMgVoiceReady(true);
+        tryMgVoice(globalSettings.mgVoice ?? 0);
+      })
+      .catch((err) => showToast(`${t('tts_download_failed')} : ${String(err?.message || err)}`, 'error'))
+      .finally(() => setMgVoiceProgress(null));
+  };
   const [userImage, setUserImage] = useState<string | null>(null);
   const [userDepartments, setUserDepartments] = useState<string[]>([]);
   const [isDeptModalVisible, setIsDeptModalVisible] = useState(false);
@@ -703,6 +742,30 @@ export default function Settings() {
                   label="Restauration Sécurisée"
                   value="Restaurer un fichier .advb"
                   onPress={handleStartImport}
+                  isLast
+                />
+              </SettingsGroup>
+
+              <SettingsGroup title={t('tts_voice_section')}>
+                {([0, 1] as const).map((speaker) => (
+                  <SettingItem
+                    key={speaker}
+                    icon={<Volume2 size={18} color={(globalSettings.mgVoice ?? 0) === speaker ? '#ec4899' : '#64748b'} />}
+                    label={speaker === 0 ? t('tts_voice_female') : t('tts_voice_male')}
+                    onPress={() => {
+                      updateSettings({ mgVoice: speaker });
+                      if (mgVoiceReady) tryMgVoice(speaker);
+                    }}
+                    rightElement={(globalSettings.mgVoice ?? 0) === speaker ? <Check size={16} color="#ec4899" /> : <View />}
+                  />
+                ))}
+                <SettingItem
+                  icon={mgVoiceReady ? <Trash2 size={18} color="#f87171" /> : <Download size={18} color="#3b82f6" />}
+                  label={mgVoiceProgress !== null
+                    ? `${t('tts_downloading')} ${Math.round(mgVoiceProgress * 100)} %`
+                    : mgVoiceReady ? t('tts_voice_installed') : t('tts_voice_missing')}
+                  onPress={onMgVoiceStatus}
+                  rightElement={mgVoiceProgress !== null ? <ActivityIndicator size="small" color="#3b82f6" /> : undefined}
                   isLast
                 />
               </SettingsGroup>

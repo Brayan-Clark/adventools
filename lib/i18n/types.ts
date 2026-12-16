@@ -398,6 +398,15 @@ export interface TranslationSchema {
   tts_downloading: string;
   tts_download_failed: string;
   tts_read_error: string;
+  tts_voice_section: string;
+  tts_voice_choice: string;
+  tts_voice_female: string;
+  tts_voice_male: string;
+  tts_voice_installed: string;
+  tts_voice_missing: string;
+  tts_voice_remove_msg: string;
+  tts_voice_removed: string;
+  tts_voice_try: string;
   sync_failed: string;
   user_name: string;
   location_city: string;
