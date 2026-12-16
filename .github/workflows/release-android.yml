@@ -87,11 +87,14 @@ jobs:
           fi
           echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
 
+      # 4 Go pour Gradle : avec les bibliothèques natives d'ONNX Runtime (voix
+      # malgache), l'assemblage de l'APK dépassait les 2 Go par défaut
+      # (« OutOfMemoryError: Java heap space » à :app:packageRelease).
       - name: Construire l'APK signé
         working-directory: android
         run: |
-          df -h / | tail -1
-          ./gradlew app:assembleRelease -x lint -x test --no-daemon --stacktrace \
+          ./gradlew app:assembleRelease -x lint -x test --no-daemon \
+            "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
             -PADVENTOOLS_STORE_FILE=release.keystore \
             -PADVENTOOLS_STORE_PASSWORD='${{ secrets.ANDROID_KEYSTORE_PASSWORD }}' \
             -PADVENTOOLS_KEY_ALIAS='${{ secrets.ANDROID_KEY_ALIAS }}' \
