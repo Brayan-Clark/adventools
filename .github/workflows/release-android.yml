@@ -77,6 +77,18 @@ jobs:
       - name: Générer le projet natif
         run: npx expo prebuild --platform android --no-install
 
+      # Téléphones seulement : ARM 32 et 64 bits. Les versions x86 (émulateurs)
+      # doublaient la taille de l'APK avec les bibliothèques d'ONNX Runtime
+      # (298 Mo au lieu de ~150 Mo).
+      - name: Limiter l'APK aux processeurs ARM
+        run: |
+          cat >> android/app/build.gradle <<'GRADLE'
+
+          android { defaultConfig { ndk { abiFilters 'armeabi-v7a', 'arm64-v8a' } } }
+          GRADLE
+          sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=armeabi-v7a,arm64-v8a/' android/gradle.properties
+          grep -n "reactNativeArchitectures" android/gradle.properties
+
       - name: Installer la clé de signature
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
