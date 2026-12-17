@@ -12,10 +12,14 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Print from 'expo-print';
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, BookOpen, Camera, Check, ChevronRight, Edit, Eraser, Folder, Footprints, Heading, Highlighter, Italic, LayoutGrid, List, Lock, Mic, Music, Palette, Paperclip, Pause, Play, Plus, Pin, Printer, Redo2, Search, Share2, Square, Star, StickyNote, Trash2, Undo2, Unlock, User, Video, X, Maximize2, Minimize2, Pointer, Activity, Zap, CheckSquare, RotateCcw } from 'lucide-react-native';
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, BookOpen, Camera, Check, ChevronRight, Edit, Eraser, Folder, Footprints, Heading, Highlighter, Italic, LayoutGrid, List, Lock, Mic, Music, Palette, Paperclip, Pause, Play, Plus, Pin, Printer, Redo2, Search, Share2, Square, Star, StickyNote, Trash2, Undo2, Unlock, User, Video, Volume2, X, Maximize2, Minimize2, Pointer, Activity, Zap, CheckSquare, RotateCcw } from 'lucide-react-native';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Image as RNImage, ScrollView, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { PremiumAlert } from '@/components/ui/PremiumAlert';
+import ReadSheet from '@/components/ui/ReadSheet';
+import { plainTextFromMarkdown } from '@/lib/tts/text';
+
+const appTtsLang = (language?: string) => (language === 'Malagasy' ? 'mg' : language === 'English' ? 'en' : 'fr');
 import Markdown from 'react-native-markdown-display';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -398,6 +402,7 @@ export default function Notes() {
     const [isSettingPinCode, setIsSettingPinCode] = useState(false);
 
     const [editingNote, setEditingNote] = useState<Note | null>(null);
+    const [showReadSheet, setShowReadSheet] = useState(false);
     const [isMultiSelectActive, setIsMultiSelectActive] = useState(false);
     const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
     const [isPreviewMode, setIsPreviewMode] = useState(false);
@@ -1707,6 +1712,12 @@ export default function Notes() {
                                 )}
                             </View>
                             <View className="flex-row items-center gap-2">
+                                <TouchableOpacity
+                                    onPress={() => editingNote && setShowReadSheet(true)}
+                                    className={cn("w-12 h-12 rounded-full items-center justify-center border", isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10")}
+                                >
+                                    <Volume2 size={20} color={isDark ? "#8b949e" : "#475569"} />
+                                </TouchableOpacity>
                                 {isPreviewMode && (
                                     <>
                                         <TouchableOpacity onPress={handlePrintNote} className={cn("w-12 h-12 rounded-full items-center justify-center border mr-2", isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10")}>
@@ -2059,6 +2070,26 @@ export default function Notes() {
                     </KeyboardAvoidingView>
                 </View>
             </Modal>
+
+            <ReadSheet
+                visible={showReadSheet}
+                onClose={() => setShowReadSheet(false)}
+                title={editingNote?.title || t('untitled_note')}
+                lang={appTtsLang(globalSettings.language)}
+                defaultScopeId="note"
+                scopes={[
+                    {
+                        id: 'note',
+                        label: t('tts_scope_note'),
+                        items: editingNote ? [`${editingNote.title || ''}. ${plainTextFromMarkdown(editingNote.content || '')}`] : [],
+                    },
+                    {
+                        id: 'all_notes',
+                        label: t('tts_scope_all_notes'),
+                        items: filteredNotes.map((n) => `${n.title || t('untitled_note')}. ${plainTextFromMarkdown(n.content || '')}`),
+                    },
+                ]}
+            />
 
             <Modal visible={showVoiceModal} transparent animationType="slide">
                 <SafeAreaView className="flex-1 justify-end">

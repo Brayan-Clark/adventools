@@ -41,6 +41,7 @@ import { ToastProvider } from '@/lib/toast-context';
 import { AlertProvider } from '@/lib/alert-context';
 import { useAutoUpdater } from '@/lib/updater';
 import { getSetting } from '@/lib/user-storage';
+import TtsBar from '@/components/ui/TtsBar';
 
 const ONBOARDING_KEY = 'adventools_onboarding_done';
 
@@ -118,6 +119,7 @@ export default function RootLayout() {
             <ThemeProvider value={DarkTheme}>
               <StatusBar style="light" />
               <RootNavigator />
+              <TtsBar />
             </ThemeProvider>
           </AlertProvider>
         </ToastProvider>

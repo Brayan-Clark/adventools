@@ -11,16 +11,20 @@ import * as Clipboard from 'expo-clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, Edit3, FastForward, Heart, Music, Pause, Play, Rewind, Save, Share2, Square, X } from 'lucide-react-native';
+import { ArrowLeft, ChevronLeft, ChevronRight, Download, Edit3, FastForward, Heart, Music, Pause, Play, Rewind, Save, Share2, Square, Volume2, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useToast } from '@/lib/toast-context';
+import { useTranslation } from '@/lib/i18n';
+import ReadSheet from '@/components/ui/ReadSheet';
+import { plainTextFromMarkdown } from '@/lib/tts/text';
 
 
 export default function HymneDetail() {
   const router = useRouter();
   const { showToast } = useToast();
+  const { t } = useTranslation();
   const { id, db: dbNameParam } = useLocalSearchParams();
   const dbName = (dbNameParam as string) || 'cantique.db';
 
@@ -29,6 +33,7 @@ export default function HymneDetail() {
   const [showNumberPicker, setShowNumberPicker] = useState(false);
   const [hymnNumber, setHymnNumber] = useState("");
   const [isEditing, setIsEditing] = useState(false);
+  const [showReadSheet, setShowReadSheet] = useState(false);
   const [editedContent, setEditedContent] = useState("");
   const { settings: globalSettings } = useSettings();
   const [isFavorite, setIsFavorite] = useState(false);
@@ -480,6 +485,12 @@ export default function HymneDetail() {
             </TouchableOpacity>
           )}
           {sameMelodyHymns.length === 0 && <View className="w-10" />}
+          <TouchableOpacity
+            onPress={() => setShowReadSheet(true)}
+            className="w-10 h-10 rounded-full bg-pink-500/10 border border-pink-500/30 items-center justify-center"
+          >
+            <Volume2 size={18} color="#ec4899" />
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -869,6 +880,20 @@ export default function HymneDetail() {
           </View>
         </View>
       </Modal>
+
+      <ReadSheet
+        visible={showReadSheet}
+        onClose={() => setShowReadSheet(false)}
+        title={`Cantique ${hymn.c_num}`}
+        lang={globalSettings.language === 'Malagasy' ? 'mg' : globalSettings.language === 'English' ? 'en' : 'fr'}
+        scopes={[
+          {
+            id: 'hymn',
+            label: t('tts_scope_hymn' as any),
+            items: [`Cantique ${hymn.c_num}. ${hymn.c_title}. ${plainTextFromMarkdown(hymn.c_content || '')}${hymn.C_author && hymn.C_author !== 'undefined' ? `. Auteur: ${hymn.C_author}` : ''}`],
+          },
+        ]}
+      />
     </SafeAreaView>
   );
 }

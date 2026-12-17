@@ -6,13 +6,29 @@ import { cn } from '@/lib/utils';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { ArrowLeft, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Globe, Palette, Share2, Type, X } from 'lucide-react-native';
+import { ArrowLeft, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Globe, Palette, Share2, Type, Volume2, X } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Modal, ScrollView, TouchableOpacity, View } from 'react-native';
 
 import { useToast } from '@/lib/toast-context';
 import { AppText as Text } from '@/components/ui/AppText';
 import { BibleConfig, checkAndDownloadBible, DB_SOURCES, getAvailableBibles } from '@/lib/bible';
+import ReadSheet, { type ReadScope } from '@/components/ui/ReadSheet';
+import { plainTextFromMarkdown } from '@/lib/tts/text';
+
+function bibleTtsLang(bibles: BibleConfig[], langId: string): string {
+  const cfg = bibles.find((b) => b.id === langId);
+  const l = String(cfg?.language || '').toLowerCase();
+  if (l.includes('malagasy')) return 'mg';
+  if (l.includes('english') || l.includes('angl')) return 'en';
+  if (l.includes('espagnol') || l.includes('spanish') || l.includes('espa')) return 'es';
+  if (l.includes('allemand') || l.includes('german') || l.includes('deu')) return 'de';
+  if (l.includes('portug')) return 'pt';
+  const up = langId.toUpperCase();
+  if (up.startsWith('MG')) return 'mg';
+  if (up.startsWith('EN')) return 'en';
+  return 'fr';
+}
 
 
 export default function BibleReader() {
@@ -48,6 +64,9 @@ export default function BibleReader() {
   const [tempVersesCount, setTempVersesCount] = useState(50);
   const [countsCache, setCountsCache] = useState<Record<string, number>>({});
   const [dbInstance, setDbInstance] = useState<any>(null);
+  const [isCloudSchema, setIsCloudSchema] = useState(false);
+  const [showReadSheet, setShowReadSheet] = useState(false);
+  const [readScopes, setReadScopes] = useState<ReadScope[]>([]);
 
   const onViewableItemsChanged = React.useRef(({ viewableItems }: any) => {
     if (viewableItems.length > 0) {
@@ -303,6 +322,7 @@ export default function BibleReader() {
         // Dynamically discover table names
         const tables: any = await db.getAllAsync("SELECT name FROM sqlite_master WHERE type='table'");
         const isCloud = tables.some((t: any) => t.name === 'books');
+        setIsCloudSchema(isCloud);
 
         const bookIdNum = Number(bookId);
         let bookInfo: any;
@@ -372,6 +392,55 @@ export default function BibleReader() {
     });
   };
 
+  const openReadSheet = async () => {
+    if (!verses.length) return;
+    const verseLabel = (v: any) => `Verset ${v.verse}. ${plainTextFromMarkdown(v.text)}`;
+    const targetNum = selectedVerse?.verse ?? visibleVerse ?? Number(verses[0].verse);
+    const currentVerse = verses.find((v) => Number(v.verse) === Number(targetNum)) || verses[0];
+    const scopes: ReadScope[] = [
+      {
+        id: 'verse',
+        label: t('tts_scope_verse'),
+        items: currentVerse ? [`${currentBookName} ${chapter}:${currentVerse.verse}. ${plainTextFromMarkdown(currentVerse.text)}`] : [],
+      },
+      { id: 'chapter', label: t('tts_scope_chapter'), items: verses.map(verseLabel) },
+      { id: 'book', label: t('tts_scope_book'), items: [] },
+    ];
+    // Livre : tous les chapitres, chargés à la demande depuis la base.
+    try {
+      if (dbInstance) {
+        const bookIdNum = Number(bookId);
+        let rows: any[] = [];
+        if (isCloudSchema) {
+          rows = await dbInstance.getAllAsync(
+            `SELECT CAST(chapter AS INTEGER) as ch, CAST(verse AS INTEGER) as v, text as text FROM verses WHERE book_number = ? ORDER BY CAST(chapter AS INTEGER), CAST(verse AS INTEGER)`,
+            [bookIdNum]
+          );
+        } else {
+          const tables: any = await dbInstance.getAllAsync("SELECT name FROM sqlite_master WHERE type='table'");
+          const verseTable = tables.find((x: any) => x.name.endsWith('_andininy'))?.name;
+          if (verseTable) {
+            rows = await dbInstance.getAllAsync(
+              `SELECT CAST(a_toko AS INTEGER) as ch, CAST(a_and AS INTEGER) as v, a_text as text FROM ${verseTable} WHERE a_bid = ? ORDER BY CAST(a_toko AS INTEGER), CAST(a_and AS INTEGER)`,
+              [bookIdNum]
+            );
+          }
+        }
+        const byChapter: Record<number, string[]> = {};
+        for (const row of rows) {
+          (byChapter[row.ch] ||= []).push(`Verset ${row.v}. ${plainTextFromMarkdown(row.text || '')}`);
+        }
+        scopes[2].items = Object.keys(byChapter)
+          .sort((a, b) => Number(a) - Number(b))
+          .map((ch) => `${currentBookName} ${ch}. ${byChapter[Number(ch)].join(' ')}`);
+      }
+    } catch (e) {
+      console.error('[BibleReader] Book TTS error:', e);
+    }
+    setReadScopes(scopes);
+    setShowReadSheet(true);
+  };
+
   return (
     <View className="flex-1 bg-[#111621]">
       <StatusBar style="light" />
@@ -400,6 +469,13 @@ export default function BibleReader() {
         </TouchableOpacity>
 
         <View className="flex-row items-center gap-1">
+          <TouchableOpacity
+            onPress={openReadSheet}
+            className="w-10 h-10 rounded-full bg-[#1a2233] items-center justify-center border border-slate-800"
+          >
+            <Volume2 size={18} color="#94a3b8" />
+          </TouchableOpacity>
+
           <TouchableOpacity
             onPress={() => setShowLangPicker(true)}
             className="w-10 h-10 rounded-full bg-[#1a2233] items-center justify-center border border-slate-800"
@@ -1121,6 +1197,14 @@ export default function BibleReader() {
           </View>
         )
       }
+      <ReadSheet
+        visible={showReadSheet}
+        onClose={() => setShowReadSheet(false)}
+        title={`${currentBookName} ${chapter}`}
+        lang={bibleTtsLang(availableBibles, lang)}
+        scopes={readScopes}
+        defaultScopeId="chapter"
+      />
     </View >
   );
 }

@@ -1,8 +1,7 @@
 import { Stack, router } from 'expo-router';
 import { ChevronLeft, Calendar, Share2, WifiOff, RefreshCw, Bookmark, Heart, Clock, Volume2, Square, Edit, BookOpen } from 'lucide-react-native';
-import { readAloud, stopReading } from '../../lib/tts/reader';
-import { isMgVocaInstalled, downloadMgVoca } from '../../lib/tts/mgvoca';
-import { useAlert } from '../../lib/alert-context';
+import { useReadState } from '../../lib/tts/reader';
+import ReadSheet from '@/components/ui/ReadSheet';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, TouchableOpacity, View, Share, Alert, Image, ImageBackground, Dimensions, StatusBar, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -38,10 +37,9 @@ export default function MofonainaScreen() {
   const quarterScrollRef = useRef<ScrollView>(null);
   const selectedItemOffset = useRef(0);
   const [isConnected, setIsConnected] = useState<boolean | null>(true);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  // Téléchargement de la voix malgache : progression 0…1, ou null.
-  const [voiceProgress, setVoiceProgress] = useState<number | null>(null);
-  const { showAlert } = useAlert();
+  const [showReadSheet, setShowReadSheet] = useState(false);
+  const readState = useReadState();
+  const isSpeaking = readState.active && readState.title === 'Mofon\'aina';
   const [favorites, setFavorites] = useState<string[]>([]);
   const [sentenceHighlights, setSentenceHighlights] = useState<Record<string, string>>({});
   const [abbreviations, setAbbreviations] = useState<Record<string, string>>({});
@@ -324,90 +322,7 @@ export default function MofonainaScreen() {
     }
   };
 
-  const transliterateMalagasyForFrenchTTS = (text: string) => {
-    if (!text) return "";
-    let phonetic = text.toLowerCase();
-    
-    // 1. Correction des lettres pour l'accentuation
-    phonetic = phonetic.replace(/o/g, "ou");
-    phonetic = phonetic.replace(/j/g, "dz");
-    phonetic = phonetic.replace(/tr/g, "tch");
-    phonetic = phonetic.replace(/dr/g, "dj");
-    // Empêcher que le 's' entre deux voyelles ne devienne un son 'z'
-    phonetic = phonetic.replace(/([aeiouy])s([aeiouy])/g, "$1ss$2");
 
-    // 2. Ajustement de la Ponctuation et de l'Intonation
-    // En malgache, l'intonation ne monte pas au milieu de la phrase. 
-    // La voix française monte la voix aux virgules. On remplace donc la virgule par un point
-    // pour forcer la voix à garder une intonation descendante/neutre.
-    phonetic = phonetic.replace(/,/g, ".");
-    
-    // Pour prendre plus de temps après un vrai point (fin de phrase),
-    // on ajoute des points de suspension pour forcer un silence plus long.
-    phonetic = phonetic.replace(/\./g, ". ... ");
-
-    return phonetic;
-  };
-
-  const readOptions = {
-    onDone: () => setIsSpeaking(false),
-    onError: (message: string) => {
-      setIsSpeaking(false);
-      showToast(`${t('tts_read_error')} : ${message}`, 'error');
-    },
-    onWarning: (message: string) => showToast(`${t('tts_voice_title')} : ${message}`, 'info'),
-  };
-
-  // Lecture avec la voix malgache MG-Voca (téléchargée une fois) ; sinon, à
-  // la demande, l'ancienne méthode : la voix française du téléphone sur une
-  // transcription approchée.
-  const toggleTTS = async () => {
-    if (isSpeaking) {
-      stopReading();
-      setIsSpeaking(false);
-      return;
-    }
-    if (!mofonaina || voiceProgress !== null) return;
-    const parts = [mofonaina.lohateny_andro, mofonaina.andininy_soratra_masina, mofonaina.toerana_soratra_masina, mofonaina.mofon_aina];
-    const readMalagasy = () => {
-      setIsSpeaking(true);
-      readAloud(parts, { lang: 'mg', speaker: globalSettings.mgVoice ?? 0, ...readOptions });
-    };
-    const readWithPhone = () => {
-      setIsSpeaking(true);
-      readAloud([transliterateMalagasyForFrenchTTS(parts.join('. '))], { lang: 'fr', rate: 0.85, ...readOptions });
-    };
-    if (await isMgVocaInstalled()) {
-      readMalagasy();
-      return;
-    }
-    showAlert({
-      title: t('tts_voice_title'),
-      message: t('tts_voice_download_msg'),
-      type: 'info',
-      confirmText: t('tts_download'),
-      cancelText: t('tts_phone_voice'),
-      onCancel: readWithPhone,
-      onConfirm: async () => {
-        setVoiceProgress(0);
-        try {
-          await downloadMgVoca((f) => setVoiceProgress(f));
-          setVoiceProgress(null);
-          readMalagasy();
-        } catch (err) {
-          setVoiceProgress(null);
-          showToast(`${t('tts_download_failed')} : ${String((err as Error)?.message || err)}`, 'error');
-        }
-      },
-    });
-  };
-
-  // Ensure TTS stops when unmounting
-  useEffect(() => {
-    return () => {
-      stopReading();
-    };
-  }, []);
 
   /**
    * `withWeekday` is turned off when the booklet itself provides the day name:
@@ -486,15 +401,10 @@ export default function MofonainaScreen() {
             </TouchableOpacity>
             
             <TouchableOpacity 
-              onPress={toggleTTS}
+              onPress={() => mofonaina && setShowReadSheet(true)}
               className={`w-10 h-10 rounded-2xl border items-center justify-center backdrop-blur-md relative ${isSpeaking ? 'bg-pink-500/20 border-pink-500/50' : 'bg-black/30 border-white/10'}`}
             >
-              <View className="absolute -top-1 -right-1 bg-blue-500 rounded-full px-1 py-0.5 border border-slate-900 z-10">
-                <Text className="text-[6px] font-black text-white">BETA</Text>
-              </View>
-              {voiceProgress !== null ? (
-                 <Text className="text-[9px] font-black text-white">{Math.round(voiceProgress * 100)}%</Text>
-              ) : isSpeaking ? (
+              {isSpeaking ? (
                  <Square size={14} color="#ec4899" fill="#ec4899" />
               ) : (
                  <Volume2 size={18} color="#f8fafc" />
@@ -822,6 +732,28 @@ export default function MofonainaScreen() {
           </SafeAreaView>
         </View>
       </Modal>
+
+      <ReadSheet
+        visible={showReadSheet}
+        onClose={() => setShowReadSheet(false)}
+        title="Mofon'aina"
+        lang="mg"
+        defaultScopeId="full"
+        scopes={[
+          {
+            id: 'full',
+            label: t('tts_scope_full' as any),
+            items: mofonaina
+              ? [mofonaina.lohateny_andro, mofonaina.andininy_soratra_masina, mofonaina.toerana_soratra_masina, mofonaina.mofon_aina]
+              : [],
+          },
+          {
+            id: 'meditation',
+            label: t('tts_scope_meditation' as any),
+            items: mofonaina ? [mofonaina.mofon_aina] : [],
+          },
+        ]}
+      />
 
     </View>
   );

@@ -40,7 +40,8 @@ import {
   Database,
   HardDrive,
   Copy,
-  Search
+  Search,
+  Volume2
 } from 'lucide-react-native';
 import { getAllNotes, saveNote } from '@/lib/user-storage';
 import { cleanSspmMarkdown, stripMarkdownLinks, parseDate, formatDateRange, uniqueId } from '@/lib/utils';
@@ -62,6 +63,38 @@ import React, { useEffect, useMemo, useState, useRef } from 'react';
 import { ActivityIndicator, BackHandler, Image, KeyboardAvoidingView, Linking, Modal, Platform, Share as RNShare, ScrollView, TextInput, TouchableOpacity, useWindowDimensions, View, Pressable } from 'react-native';
 import Markdown from 'react-native-markdown-display';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import ReadSheet, { type ReadScope } from '@/components/ui/ReadSheet';
+import { plainTextFromMarkdown } from '@/lib/tts/text';
+
+const lessonTtsLang = (lang?: string) => (lang === 'mg' ? 'mg' : lang === 'en' ? 'en' : 'fr');
+
+// Extrait le texte lisible d'un bloc de leçon (markdown, questions, titres…).
+function extractBlockText(value: any): string[] {
+  const out: string[] = [];
+  const seen = new WeakSet<object>();
+  const keys = ['markdown', 'text', 'content', 'title', 'question', 'answer', 'caption', 'description', 'name', 'verse_text', 'label'];
+  const walk = (v: any, key?: string) => {
+    if (v == null) return;
+    if (typeof v === 'string') {
+      if (key && keys.includes(key)) {
+        const s = plainTextFromMarkdown(v).trim();
+        if (s) out.push(s);
+      }
+      return;
+    }
+    if (Array.isArray(v)) {
+      for (const item of v) walk(item, key);
+      return;
+    }
+    if (typeof v === 'object') {
+      if (seen.has(v)) return;
+      seen.add(v);
+      for (const [k, val] of Object.entries(v)) walk(val, k);
+    }
+  };
+  walk(value);
+  return out;
+}
 
 // Conditional import for PDF
 let Pdf: any;
@@ -312,6 +345,8 @@ export default function LesonaSekolySabata() {
   const [quarterlyList, setQuarterlyList] = useState<QuarterlyItem[]>([]);
   const [selectedQuarterly, setSelectedQuarterly] = useState<Quarterly | null>(null);
   const [readingLesson, setReadingLesson] = useState<WeeklyLesson | null>(null);
+  const [showReadSheet, setShowReadSheet] = useState(false);
+  const [readScopes, setReadScopes] = useState<ReadScope[]>([]);
   const [activeSegmentIdx, setActiveSegmentIdx] = useState(0);
   const [currentLessonId, setCurrentLessonId] = useState("");
   const [activeCategory, setActiveCategory] = useState("");
@@ -1925,6 +1960,35 @@ export default function LesonaSekolySabata() {
     return text;
   };
 
+  const openReadSheet = () => {
+    if (!readingLesson) return;
+    const segment = readingLesson.segments[activeSegmentIdx];
+    const dayParts: string[] = [];
+    if (activeSegmentIdx === 0 && readingLesson.introduction) {
+      dayParts.push(plainTextFromMarkdown(readingLesson.introduction));
+    }
+    if (segment) {
+      dayParts.push(...extractBlockText(segment.blocks || []));
+      if (!dayParts.length || (activeSegmentIdx === 0 && dayParts.length <= 1)) dayParts.push(...extractBlockText(segment));
+    }
+    const allItems = readingLesson.segments
+      .map((seg, idx) => {
+        const parts: string[] = [];
+        if (idx === 0 && readingLesson.introduction) parts.push(plainTextFromMarkdown(readingLesson.introduction));
+        parts.push(...extractBlockText(seg.blocks || []));
+        if (!parts.length) parts.push(...extractBlockText(seg));
+        const dayTitle = seg.title || seg.name || `${t('day')} ${idx + 1}`;
+        const body = parts.filter(Boolean).join('. ').trim();
+        return body ? `${dayTitle}. ${body}` : '';
+      })
+      .filter((s) => s.length > 2);
+    setReadScopes([
+      { id: 'day', label: t('tts_scope_day'), items: dayParts.length ? [dayParts.join('. ')] : [] },
+      { id: 'lesson', label: t('tts_scope_lesson'), items: allItems },
+    ]);
+    setShowReadSheet(true);
+  };
+
   const handleShare = async () => {
     if (!selectedQuarterly || !readingLesson) return;
     try {
@@ -2797,6 +2861,17 @@ export default function LesonaSekolySabata() {
             </TouchableOpacity>
           </View>
         )}
+
+        {readingLesson && (
+          <View className="flex-row items-center gap-3">
+            <TouchableOpacity
+              onPress={openReadSheet}
+              className="w-10 h-10 rounded-full bg-slate-900 items-center justify-center border border-white/5"
+            >
+              <Volume2 size={18} color="#94a3b8" />
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
@@ -3168,6 +3243,15 @@ export default function LesonaSekolySabata() {
         onConfirm={alertConfig.onConfirm}
         confirmText={alertConfig.onConfirm ? t('ok') : 'OK'}
         cancelText={t('cancel')}
+      />
+
+      <ReadSheet
+        visible={showReadSheet}
+        onClose={() => setShowReadSheet(false)}
+        title={readingLesson ? cleanSspmMarkdown(readingLesson.title) : ''}
+        lang={lessonTtsLang(selectedLang)}
+        scopes={readScopes}
+        defaultScopeId="day"
       />
 
       {/* Floating Highlighter Panel */}

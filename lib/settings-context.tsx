@@ -23,6 +23,10 @@ type AppSettings = {
   profile_eds_class?: string;
   /** Voix malgache MG-Voca : 0 = femme (Vehivavy), 1 = homme (Lehilahy). */
   mgVoice: 0 | 1;
+  /** Vitesse de lecture à voix haute (0,5 à 2). */
+  ttsSpeed: number;
+  /** Voix choisie par langue, par identifiant du catalogue (ex. { mg: 'mgvoca' }). */
+  ttsVoiceByLang: Record<string, string>;
 };
 
 type SettingsContextType = {
@@ -49,6 +53,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   studyReminderTime: '07:00',
   studyReminderLeadMinutes: 0,
   mgVoice: 0,
+  ttsSpeed: 1,
+  ttsVoiceByLang: {},
 };
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);

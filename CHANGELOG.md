@@ -2,6 +2,20 @@
 
 Toutes les modifications notables apportées à ce projet seront documentées dans ce fichier.
 
+## [1.3.8] - 2026-12-17
+
+### ✨ Nouveautés
+- *Voix de lecture* : catalogue de voix téléchargeables à la demande et supprimables à tout moment — MG-Voca (malgache, femme/homme) et voix neuronales MMS (malagasy, français, anglais, espagnol, allemand, portugais, environ 37 Mo chacune). Une fois téléchargée, chaque voix fonctionne **hors ligne** ; sans connexion, la voix du téléphone prend le relais.
+- Un message clair, dans les paramètres et dans la feuille de lecture, indique ce qui marche hors ligne : Internet n'est nécessaire que pour télécharger une voix.
+- *Lecture à voix haute dans toute l'application* : un bouton discret dans l'en-tête de la Bible, des notes, des leçons, des hymnes et de Mofon'aina. La feuille de lecture permet de choisir la portée (verset / chapitre / livre, cette note / toutes les notes, jour / leçon complète, cantique, méditation), la langue, la vitesse et la voix.
+- Mini-barre flottante, visible seulement pendant la lecture : titre, passage, pause/reprise et arrêt.
+
+### 🔧 Technique
+- Moteur MMS-TTS sur le téléphone avec ONNX Runtime (VITS quantifié, environ 37 Mo par langue) ; téléchargement avec progression et vérification de la taille. Voix MMS sous licence CC BY-NC 4.0 (usage non commercial).
+- La lecture partagée gère la pause/reprise et diffuse son état aux écrans.
+
+---
+
 ## [1.3.7] - 2026-12-17
 
 ### ✨ Nouveautés

@@ -2,6 +2,21 @@
 // Outils purs de la lecture à voix haute : découpage en phrases, fichier WAV.
 // ---------------------------------------------------------------------------
 
+// Retire le balisage Markdown / les balises Bible pour obtenir un texte lisible
+// à voix haute.
+export function plainTextFromMarkdown(text: string): string {
+  return String(text || '')
+    .replace(/<(\/?)(n|pb|br|J)[^>]*>/gi, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/\|/g, ' ')
+    .replace(/[*_~`]{1,3}/g, '')
+    .replace(/\n{2,}/g, '. ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 // Découpe un texte en morceaux d'au plus `max` caractères, sur les fins de
 // phrase puis les virgules et les espaces : la première phrase sonne vite.
 export function splitForSpeech(text: string, max = 260): string[] {

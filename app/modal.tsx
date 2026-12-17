@@ -6,7 +6,7 @@ import { useSettings } from '@/lib/settings-context';
 import { useToast } from '@/lib/toast-context';
 import { useAlert } from '@/lib/alert-context';
 import { clearHistory } from '@/lib/user-storage';
-import { isMgVocaInstalled, downloadMgVoca, removeMgVoca } from '@/lib/tts/mgvoca';
+import { VOICES, isVoiceInstalled, downloadVoice, removeVoice, voiceSizeMb, type VoiceDef } from '@/lib/tts/catalog';
 import { readAloud, stopReading } from '@/lib/tts/reader';
 import { getSsCategories, resolveSsCategory } from '@/lib/sabbath-school';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -59,41 +59,70 @@ export default function Settings() {
   } = useTranslation();
   const { showToast } = useToast();
   const { showAlert } = useAlert();
-  // Voix malgache (MG-Voca) : présente sur le téléphone ? Téléchargement : 0…1.
-  const [mgVoiceReady, setMgVoiceReady] = useState<boolean | null>(null);
-  const [mgVoiceProgress, setMgVoiceProgress] = useState<number | null>(null);
-  useEffect(() => {
-    isMgVocaInstalled().then(setMgVoiceReady).catch(() => setMgVoiceReady(false));
-  }, []);
-  const tryMgVoice = (speaker: 0 | 1) => {
-    readAloud([t('tts_voice_try')], { lang: 'mg', speaker });
+  // Voix téléchargeables : installées ? Téléchargement en cours : 0…1.
+  const [installedVoices, setInstalledVoices] = useState<Record<string, boolean>>({});
+  const [voiceProgress, setVoiceProgress] = useState<Record<string, number | null>>({});
+  const refreshVoices = async () => {
+    const entries = await Promise.all(VOICES.map(async (v) => [v.id, await isVoiceInstalled(v.id)] as const));
+    setInstalledVoices(Object.fromEntries(entries));
   };
-  const onMgVoiceStatus = () => {
-    if (mgVoiceProgress !== null) return;
-    if (mgVoiceReady) {
-      showAlert({
-        title: t('tts_voice_section'),
-        message: t('tts_voice_remove_msg'),
-        type: 'error',
-        confirmText: t('delete'),
-        cancelText: t('cancel'),
-        onConfirm: async () => {
-          stopReading();
-          await removeMgVoca();
-          setMgVoiceReady(false);
-          showToast(t('tts_voice_removed'), 'success');
-        },
-      });
+  useEffect(() => {
+    refreshVoices();
+  }, []);
+  const isBusy = (id: string) => voiceProgress[id] !== null && voiceProgress[id] !== undefined;
+  const tryVoice = (voice: VoiceDef) => {
+    readAloud([t('tts_voice_try')], { lang: voice.lang, voiceId: voice.id, speaker: globalSettings.mgVoice ?? 0 });
+  };
+  const tryMgVoice = (speaker: 0 | 1) => {
+    readAloud([t('tts_voice_try')], { lang: 'mg', voiceId: 'mgvoca', speaker });
+  };
+  const selectVoice = (voice: VoiceDef) => {
+    updateSettings({ ttsVoiceByLang: { ...(globalSettings.ttsVoiceByLang || {}), [voice.lang]: voice.id } });
+    tryVoice(voice);
+  };
+  const onVoiceTap = (voice: VoiceDef) => {
+    if (isBusy(voice.id)) return;
+    if (installedVoices[voice.id]) {
+      selectVoice(voice);
       return;
     }
-    setMgVoiceProgress(0);
-    downloadMgVoca((f) => setMgVoiceProgress(f))
-      .then(() => {
-        setMgVoiceReady(true);
-        tryMgVoice(globalSettings.mgVoice ?? 0);
+    setVoiceProgress((p) => ({ ...p, [voice.id]: 0 }));
+    downloadVoice(voice.id, (f) => setVoiceProgress((p) => ({ ...p, [voice.id]: f })))
+      .then(async () => {
+        await refreshVoices();
+        selectVoice(voice);
       })
       .catch((err) => showToast(`${t('tts_download_failed')} : ${String(err?.message || err)}`, 'error'))
-      .finally(() => setMgVoiceProgress(null));
+      .finally(() => setVoiceProgress((p) => ({ ...p, [voice.id]: null })));
+  };
+  const onVoiceDelete = (voice: VoiceDef) => {
+    if (isBusy(voice.id)) return;
+    showAlert({
+      title: t(voice.labelKey as any),
+      message: t('tts_voice_remove_msg'),
+      type: 'error',
+      confirmText: t('delete'),
+      cancelText: t('cancel'),
+      onConfirm: async () => {
+        stopReading();
+        await removeVoice(voice.id);
+        const prefs = { ...(globalSettings.ttsVoiceByLang || {}) };
+        if (prefs[voice.lang] === voice.id) {
+          delete prefs[voice.lang];
+          await updateSettings({ ttsVoiceByLang: prefs });
+        }
+        await refreshVoices();
+        showToast(t('tts_voice_removed'), 'success');
+      },
+    });
+  };
+  const isSelectedVoice = (voice: VoiceDef) => {
+    const pref = globalSettings.ttsVoiceByLang?.[voice.lang];
+    if (pref) return pref === voice.id;
+    // Sans préférence enregistrée : la première voix installée de la langue
+    // (MG-Voca pour le malgache) est celle utilisée par la lecture.
+    const firstInstalled = VOICES.find((v) => v.lang === voice.lang && installedVoices[v.id]);
+    return firstInstalled?.id === voice.id;
   };
   const [userImage, setUserImage] = useState<string | null>(null);
   const [userDepartments, setUserDepartments] = useState<string[]>([]);
@@ -747,25 +776,73 @@ export default function Settings() {
               </SettingsGroup>
 
               <SettingsGroup title={t('tts_voice_section')}>
-                {([0, 1] as const).map((speaker) => (
+                <View className="px-4 py-3 border-b border-slate-800/20 flex-row items-start bg-slate-900">
+                  <View className="w-8 items-center mr-3 pt-0.5">
+                    <Info size={14} color="#60a5fa" />
+                  </View>
+                  <Text className="text-slate-400 text-[11px] leading-4 flex-1">{t('tts_offline_note')}</Text>
+                </View>
+                {VOICES.map((voice) => {
+                  const installed = !!installedVoices[voice.id];
+                  const busy = isBusy(voice.id);
+                  const selected = installed && isSelectedVoice(voice);
+                  const progress = Math.round((voiceProgress[voice.id] || 0) * 100);
+                  return (
+                    <View key={voice.id} className="px-4 py-3 border-b border-slate-800/20 flex-row items-center bg-slate-900">
+                      <View className="w-8 items-center mr-3">
+                        {busy ? (
+                          <ActivityIndicator size="small" color="#3b82f6" />
+                        ) : installed ? (
+                          <Volume2 size={18} color={selected ? '#ec4899' : '#64748b'} />
+                        ) : (
+                          <Download size={18} color="#3b82f6" />
+                        )}
+                      </View>
+                      <TouchableOpacity className="flex-1" onPress={() => onVoiceTap(voice)} disabled={busy}>
+                        <Text className="text-slate-200 font-medium text-sm">{t(voice.labelKey as any)}</Text>
+                        <Text className="text-slate-500 text-[11px] mt-0.5">
+                          {busy
+                            ? `${t('tts_downloading')} ${progress} %`
+                            : installed
+                              ? `${selected ? t('tts_voice_selected') : t('tts_voice_select_hint')} • ${voiceSizeMb(voice)} Mo`
+                              : t('tts_voice_download_size').replace('{{size}}', String(voiceSizeMb(voice)))}
+                        </Text>
+                      </TouchableOpacity>
+                      {installed && !busy && (
+                        <View className="flex-row items-center gap-2 ml-2">
+                          {selected && <Check size={16} color="#ec4899" />}
+                          <TouchableOpacity
+                            onPress={() => onVoiceDelete(voice)}
+                            className="w-8 h-8 rounded-full bg-red-500/10 items-center justify-center"
+                          >
+                            <Trash2 size={15} color="#f87171" />
+                          </TouchableOpacity>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+                {installedVoices['mgvoca'] && ([0, 1] as const).map((speaker) => (
                   <SettingItem
-                    key={speaker}
+                    key={`speaker-${speaker}`}
                     icon={<Volume2 size={18} color={(globalSettings.mgVoice ?? 0) === speaker ? '#ec4899' : '#64748b'} />}
                     label={speaker === 0 ? t('tts_voice_female') : t('tts_voice_male')}
                     onPress={() => {
-                      updateSettings({ mgVoice: speaker });
-                      if (mgVoiceReady) tryMgVoice(speaker);
+                      updateSettings({ mgVoice: speaker, ttsVoiceByLang: { ...(globalSettings.ttsVoiceByLang || {}), mg: 'mgvoca' } });
+                      tryMgVoice(speaker);
                     }}
                     rightElement={(globalSettings.mgVoice ?? 0) === speaker ? <Check size={16} color="#ec4899" /> : <View />}
                   />
                 ))}
                 <SettingItem
-                  icon={mgVoiceReady ? <Trash2 size={18} color="#f87171" /> : <Download size={18} color="#3b82f6" />}
-                  label={mgVoiceProgress !== null
-                    ? `${t('tts_downloading')} ${Math.round(mgVoiceProgress * 100)} %`
-                    : mgVoiceReady ? t('tts_voice_installed') : t('tts_voice_missing')}
-                  onPress={onMgVoiceStatus}
-                  rightElement={mgVoiceProgress !== null ? <ActivityIndicator size="small" color="#3b82f6" /> : undefined}
+                  icon={<Clock size={18} color="#64748b" />}
+                  label={t('tts_speed')}
+                  value={`${globalSettings.ttsSpeed || 1}×`}
+                  onPress={() => {
+                    const speeds = [0.75, 1, 1.25, 1.5];
+                    const idx = speeds.indexOf(globalSettings.ttsSpeed || 1);
+                    updateSettings({ ttsSpeed: speeds[(idx + 1) % speeds.length] });
+                  }}
                   isLast
                 />
               </SettingsGroup>
