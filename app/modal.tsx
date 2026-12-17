@@ -27,6 +27,7 @@ import {
   Languages,
   RefreshCcw,
   Save,
+  Search,
   Shield,
   Trash2,
   Type,
@@ -62,6 +63,7 @@ export default function Settings() {
   // Voix téléchargeables : installées ? Téléchargement en cours : 0…1.
   const [installedVoices, setInstalledVoices] = useState<Record<string, boolean>>({});
   const [voiceProgress, setVoiceProgress] = useState<Record<string, number | null>>({});
+  const [voiceQuery, setVoiceQuery] = useState('');
   const refreshVoices = async () => {
     const entries = await Promise.all(VOICES.map(async (v) => [v.id, await isVoiceInstalled(v.id)] as const));
     setInstalledVoices(Object.fromEntries(entries));
@@ -782,7 +784,28 @@ export default function Settings() {
                   </View>
                   <Text className="text-slate-400 text-[11px] leading-4 flex-1">{t('tts_offline_note')}</Text>
                 </View>
-                {VOICES.map((voice) => {
+                <View className="px-4 py-3 border-b border-slate-800/20 bg-slate-900">
+                  <View className="flex-row items-center bg-slate-950 border border-slate-800 rounded-xl px-3">
+                    <Search size={15} color="#64748b" />
+                    <TextInput
+                      className="flex-1 text-white text-sm py-2 px-2"
+                      value={voiceQuery}
+                      onChangeText={setVoiceQuery}
+                      placeholder={t('tts_voice_search')}
+                      placeholderTextColor="#64748b"
+                    />
+                    {voiceQuery.length > 0 && (
+                      <TouchableOpacity onPress={() => setVoiceQuery('')}>
+                        <X size={15} color="#64748b" />
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+                {VOICES.filter((voice) => {
+                  const q = voiceQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return `${t(voice.labelKey as any)} ${voice.lang} ${voice.kind}`.toLowerCase().includes(q);
+                }).map((voice) => {
                   const installed = !!installedVoices[voice.id];
                   const busy = isBusy(voice.id);
                   const selected = installed && isSelectedVoice(voice);
@@ -822,6 +845,14 @@ export default function Settings() {
                     </View>
                   );
                 })}
+                {voiceQuery.trim().length > 0 && !VOICES.some((voice) => {
+                  const q = voiceQuery.trim().toLowerCase();
+                  return `${t(voice.labelKey as any)} ${voice.lang} ${voice.kind}`.toLowerCase().includes(q);
+                }) && (
+                  <View className="px-4 py-4 bg-slate-900">
+                    <Text className="text-slate-500 text-xs text-center">{t('tts_voice_no_result')}</Text>
+                  </View>
+                )}
                 {installedVoices['mgvoca'] && ([0, 1] as const).map((speaker) => (
                   <SettingItem
                     key={`speaker-${speaker}`}

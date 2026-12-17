@@ -16,6 +16,128 @@ import { BibleConfig, checkAndDownloadBible, DB_SOURCES, getAvailableBibles } fr
 import ReadSheet, { type ReadScope } from '@/components/ui/ReadSheet';
 import { plainTextFromMarkdown } from '@/lib/tts/text';
 
+const EMPTY_WORD_HIGHLIGHTS: Record<string, string> = {};
+
+interface VerseItemProps {
+  item: any;
+  bg?: string;
+  userTextColor?: string;
+  isBookmarked: boolean;
+  wordHighlights: Record<string, string>;
+  wordSelectMode: boolean;
+  isSelected: boolean;
+  isHighlighted: boolean;
+  fontSize: number;
+  lineHeight: number;
+  letterSpacing: number;
+  fontFamily?: string;
+  onLongPress: (item: any) => void;
+}
+
+// Ligne de verset mémoïsée : le défilement (numéro de verset affiché en haut)
+// ne redessine plus chaque verset.
+const VerseItem = React.memo(function VerseItem({
+  item: v,
+  bg,
+  userTextColor,
+  isBookmarked,
+  wordHighlights: vWh,
+  wordSelectMode,
+  isSelected,
+  isHighlighted,
+  fontSize,
+  lineHeight,
+  letterSpacing,
+  fontFamily,
+  onLongPress,
+}: VerseItemProps) {
+  const words = v.text.split(' ');
+  return (
+    <View className="px-7">
+      <TouchableOpacity
+        onLongPress={() => onLongPress(v)}
+        delayLongPress={400}
+        activeOpacity={0.7}
+        className={cn(
+          "mb-4 rounded-xl px-2 py-1 relative",
+          isSelected ? "border-2 border-blue-500/50 bg-blue-500/5" : "",
+          isHighlighted ? "bg-blue-500/20 shadow-lg shadow-blue-500/30" : ""
+        )}
+        style={bg && !isHighlighted ? { backgroundColor: bg } : {}}
+      >
+        {isBookmarked && (
+          <View className="absolute -left-5 top-1">
+            <Bookmark size={24} color="#195de6" fill="#195de6" />
+          </View>
+        )}
+        <Text
+          className="text-slate-300"
+          style={{
+            fontSize,
+            lineHeight,
+            letterSpacing,
+            fontFamily: fontFamily || undefined,
+            color: userTextColor || '#cbd5e1'
+          }}
+        >
+          <Text className="text-[12px] font-bold text-[#195de6] mr-2">
+            {v.verse}
+          </Text>
+          {" "}
+          {(() => {
+            let inTag = false;
+            let inJesus = false;
+            return words.map((word: string, idx: number) => {
+              const segments = word.split(/(<n>|<\/n>|<pb>|<\/pb>|<br\/?>|<J>|<\/J>)/g);
+              return (
+                <React.Fragment key={idx}>
+                  {segments.map((seg, sIdx) => {
+                    if (seg === '<n>') {
+                      inTag = true;
+                      return <Text key={sIdx}>{"\n"}</Text>;
+                    }
+                    if (seg === '</n>') {
+                      inTag = false;
+                      return <Text key={sIdx}>{"\n"}</Text>;
+                    }
+                    if (seg === '<pb>' || seg === '</pb>' || seg === '<br>' || seg === '<br/>') {
+                      return <Text key={sIdx}>{"\n"}</Text>;
+                    }
+                    if (seg === '<J>') {
+                      inJesus = true;
+                      return null;
+                    }
+                    if (seg === '</J>') {
+                      inJesus = false;
+                      return null;
+                    }
+                    if (!seg) return null;
+
+                    return (
+                      <Text
+                        key={sIdx}
+                        style={{
+                          color: vWh[idx.toString()] || userTextColor || (inJesus ? '#f87171' : inTag ? '#93c5fd' : '#cbd5e1'),
+                          fontWeight: (inTag || inJesus) ? 'bold' : 'normal',
+                          fontStyle: inTag ? 'italic' : 'normal',
+                          fontSize: inTag ? fontSize * 0.85 : fontSize
+                        }}
+                      >
+                        {seg}
+                      </Text>
+                    );
+                  })}
+                  <Text>{" "}</Text>
+                </React.Fragment>
+              );
+            });
+          })()}
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+});
+
 function bibleTtsLang(bibles: BibleConfig[], langId: string): string {
   const cfg = bibles.find((b) => b.id === langId);
   const l = String(cfg?.language || '').toLowerCase();
@@ -59,6 +181,7 @@ export default function BibleReader() {
   const [tempWordHighlights, setTempWordHighlights] = useState<Record<string, string>>({});
   const [highlightVerse, setHighlightVerse] = useState<number | null>(null);
   const [visibleVerse, setVisibleVerse] = useState<number | null>(null);
+  const [activeVerse, setActiveVerse] = useState<number | null>(null);
   const [pickerStep, setPickerStep] = useState<'chapter' | 'verse'>('chapter');
   const [tempChapter, setTempChapter] = useState(1);
   const [tempVersesCount, setTempVersesCount] = useState(50);
@@ -209,6 +332,8 @@ export default function BibleReader() {
     const next = chapter + delta;
     if (next < 1 || next > chaptersCount) return;
     setChapter(next);
+    setActiveVerse(null);
+    setVisibleVerse(null);
     flatListRef.current?.scrollToOffset({ offset: 0, animated: false });
   };
 
@@ -283,6 +408,8 @@ export default function BibleReader() {
       if (!isNaN(targetVerse)) {
         const verseIndex = verses.findIndex(v => Number(v.verse) === targetVerse);
         if (verseIndex !== -1) {
+          setActiveVerse(targetVerse);
+          setVisibleVerse(targetVerse);
           setHighlightVerse(targetVerse);
           const timer = setTimeout(() => { setHighlightVerse(null); }, 4000);
 
@@ -392,54 +519,98 @@ export default function BibleReader() {
     });
   };
 
-  const openReadSheet = async () => {
+  const openReadSheet = () => {
     if (!verses.length) return;
-    const verseLabel = (v: any) => `Verset ${v.verse}. ${plainTextFromMarkdown(v.text)}`;
-    const targetNum = selectedVerse?.verse ?? visibleVerse ?? Number(verses[0].verse);
-    const currentVerse = verses.find((v) => Number(v.verse) === Number(targetNum)) || verses[0];
+    // On lit uniquement le texte : pas de « Verset 22 » ni de « Job 1:22 »,
+    // que la voix malgache prononce mal.
+    const verseItems = verses.map((v: any) => plainTextFromMarkdown(v.text));
+    const targetNum = selectedVerse?.verse ?? activeVerse ?? visibleVerse ?? Number(verses[0].verse);
+    const targetIndex = Math.max(0, verses.findIndex((v: any) => Number(v.verse) === Number(targetNum)));
     const scopes: ReadScope[] = [
       {
         id: 'verse',
         label: t('tts_scope_verse'),
-        items: currentVerse ? [`${currentBookName} ${chapter}:${currentVerse.verse}. ${plainTextFromMarkdown(currentVerse.text)}`] : [],
+        items: verseItems,
+        choices: verses.map((v: any) => String(v.verse)),
+        initialChoice: targetIndex,
       },
-      { id: 'chapter', label: t('tts_scope_chapter'), items: verses.map(verseLabel) },
-      { id: 'book', label: t('tts_scope_book'), items: [] },
-    ];
-    // Livre : tous les chapitres, chargés à la demande depuis la base.
-    try {
-      if (dbInstance) {
-        const bookIdNum = Number(bookId);
-        let rows: any[] = [];
-        if (isCloudSchema) {
-          rows = await dbInstance.getAllAsync(
-            `SELECT CAST(chapter AS INTEGER) as ch, CAST(verse AS INTEGER) as v, text as text FROM verses WHERE book_number = ? ORDER BY CAST(chapter AS INTEGER), CAST(verse AS INTEGER)`,
-            [bookIdNum]
-          );
-        } else {
-          const tables: any = await dbInstance.getAllAsync("SELECT name FROM sqlite_master WHERE type='table'");
-          const verseTable = tables.find((x: any) => x.name.endsWith('_andininy'))?.name;
-          if (verseTable) {
+      { id: 'chapter', label: t('tts_scope_chapter'), items: verseItems },
+      {
+        id: 'book',
+        label: t('tts_scope_book'),
+        items: [],
+        // Livre : chargé seulement si l'utilisateur lance cette lecture.
+        loadItems: async () => {
+          if (!dbInstance) return [];
+          const bookIdNum = Number(bookId);
+          let rows: any[] = [];
+          if (isCloudSchema) {
             rows = await dbInstance.getAllAsync(
-              `SELECT CAST(a_toko AS INTEGER) as ch, CAST(a_and AS INTEGER) as v, a_text as text FROM ${verseTable} WHERE a_bid = ? ORDER BY CAST(a_toko AS INTEGER), CAST(a_and AS INTEGER)`,
+              `SELECT CAST(chapter AS INTEGER) as ch, CAST(verse AS INTEGER) as v, text as text FROM verses WHERE book_number = ? ORDER BY CAST(chapter AS INTEGER), CAST(verse AS INTEGER)`,
               [bookIdNum]
             );
+          } else {
+            const tables: any = await dbInstance.getAllAsync("SELECT name FROM sqlite_master WHERE type='table'");
+            const verseTable = tables.find((x: any) => x.name.endsWith('_andininy'))?.name;
+            if (verseTable) {
+              rows = await dbInstance.getAllAsync(
+                `SELECT CAST(a_toko AS INTEGER) as ch, CAST(a_and AS INTEGER) as v, a_text as text FROM ${verseTable} WHERE a_bid = ? ORDER BY CAST(a_toko AS INTEGER), CAST(a_and AS INTEGER)`,
+                [bookIdNum]
+              );
+            }
           }
-        }
-        const byChapter: Record<number, string[]> = {};
-        for (const row of rows) {
-          (byChapter[row.ch] ||= []).push(`Verset ${row.v}. ${plainTextFromMarkdown(row.text || '')}`);
-        }
-        scopes[2].items = Object.keys(byChapter)
-          .sort((a, b) => Number(a) - Number(b))
-          .map((ch) => `${currentBookName} ${ch}. ${byChapter[Number(ch)].join(' ')}`);
-      }
-    } catch (e) {
-      console.error('[BibleReader] Book TTS error:', e);
-    }
+          const byChapter: Record<number, string[]> = {};
+          for (const row of rows) {
+            (byChapter[row.ch] ||= []).push(plainTextFromMarkdown(row.text || ''));
+          }
+          return Object.keys(byChapter)
+            .sort((a, b) => Number(a) - Number(b))
+            .map((ch) => byChapter[Number(ch)].join(' '));
+        },
+      },
+    ];
     setReadScopes(scopes);
     setShowReadSheet(true);
   };
+
+  const onVerseLongPress = React.useCallback((v: any) => {
+    if (!wordSelectMode) setSelectedVerse({ verse: Number(v.verse), text: v.text });
+  }, [wordSelectMode]);
+
+  const renderVerse = React.useCallback(({ item: v }: any) => {
+    const h = highlights[v.verse.toString()];
+    const bg = typeof h === 'string' ? h : h?.bg;
+    const userTextColor = typeof h === 'object' ? h?.text : undefined;
+    return (
+      <VerseItem
+        item={v}
+        bg={bg}
+        userTextColor={userTextColor}
+        isBookmarked={!!bookmarks[v.verse.toString()]}
+        wordHighlights={wordHighlights[v.verse.toString()] || EMPTY_WORD_HIGHLIGHTS}
+        wordSelectMode={wordSelectMode}
+        isSelected={wordSelectMode && Number(selectedVerse?.verse) === Number(v.verse)}
+        isHighlighted={highlightVerse === Number(v.verse)}
+        fontSize={globalSettings.fontSize}
+        lineHeight={globalSettings.fontSize * globalSettings.lineHeight}
+        letterSpacing={globalSettings.letterSpacing}
+        fontFamily={globalSettings.fontFamily === 'System' ? undefined : globalSettings.fontFamily}
+        onLongPress={onVerseLongPress}
+      />
+    );
+  }, [
+    highlights,
+    bookmarks,
+    wordHighlights,
+    wordSelectMode,
+    selectedVerse?.verse,
+    highlightVerse,
+    globalSettings.fontSize,
+    globalSettings.lineHeight,
+    globalSettings.letterSpacing,
+    globalSettings.fontFamily,
+    onVerseLongPress,
+  ]);
 
   return (
     <View className="flex-1 bg-[#111621]">
@@ -462,7 +633,7 @@ export default function BibleReader() {
             <View className="flex-row items-center mt-0.5">
               <View className="w-1 h-1 rounded-full bg-blue-500 mr-1.5" />
               <Text className="text-slate-400 text-[10px] font-medium uppercase tracking-widest">
-                {t('bible_verse_info').replace('{{current}}', (visibleVerse || 1).toString()).replace('{{total}}', verses.length.toString())}
+                {t('bible_verse_info').replace('{{current}}', (activeVerse ?? visibleVerse ?? 1).toString()).replace('{{total}}', verses.length.toString())}
               </Text>
             </View>
           </View>
@@ -500,6 +671,7 @@ export default function BibleReader() {
         contentContainerStyle={{ paddingBottom: 0 }}
         onViewableItemsChanged={onViewableItemsChanged}
         viewabilityConfig={viewabilityConfig}
+        onScrollBeginDrag={() => setActiveVerse(null)}
         onScrollToIndexFailed={(info) => {
           const wait = new Promise(resolve => setTimeout(resolve, 500));
           wait.then(() => {
@@ -541,103 +713,7 @@ export default function BibleReader() {
             </View>
           </>
         }
-        renderItem={({ item: v }) => {
-          const h = highlights[v.verse.toString()];
-          const bg = typeof h === 'string' ? h : h?.bg;
-          const userTextColor = typeof h === 'object' ? h?.text : undefined;
-          const isBookmarked = !!bookmarks[v.verse.toString()];
-          const vWh = wordHighlights[v.verse.toString()] || {};
-          const words = v.text.split(' ');
-
-          const handleSelectVerse = () => {
-            setSelectedVerse({ verse: Number(v.verse), text: v.text });
-          };
-
-          return (
-            <View className="px-7">
-              <TouchableOpacity
-                onLongPress={() => !wordSelectMode && handleSelectVerse()}
-                delayLongPress={400}
-                activeOpacity={0.7}
-                className={cn(
-                  "mb-4 rounded-xl px-2 py-1 relative",
-                  wordSelectMode && Number(selectedVerse?.verse) === Number(v.verse) ? "border-2 border-blue-500/50 bg-blue-500/5" : "",
-                  highlightVerse === Number(v.verse) ? "bg-blue-500/20 shadow-lg shadow-blue-500/30" : ""
-                )}
-                style={bg && highlightVerse !== Number(v.verse) ? { backgroundColor: bg } : {}}
-              >
-                {isBookmarked && (
-                  <View className="absolute -left-5 top-1">
-                    <Bookmark size={24} color="#195de6" fill="#195de6" />
-                  </View>
-                )}
-                <Text
-                  className="text-slate-300"
-                  style={{
-                    fontSize: globalSettings.fontSize,
-                    lineHeight: globalSettings.fontSize * globalSettings.lineHeight,
-                    letterSpacing: globalSettings.letterSpacing,
-                    fontFamily: globalSettings.fontFamily === 'System' ? undefined : globalSettings.fontFamily,
-                    color: userTextColor || '#cbd5e1'
-                  }}
-                >
-                  <Text className="text-[12px] font-bold text-[#195de6] mr-2">
-                    {v.verse}
-                  </Text>
-                  {" "}
-                  {(() => {
-                    let inTag = false;
-                    let inJesus = false;
-                    return words.map((word: string, idx: number) => {
-                      const segments = word.split(/(<n>|<\/n>|<pb>|<\/pb>|<br\/?>|<J>|<\/J>)/g);
-                      return (
-                        <React.Fragment key={idx}>
-                          {segments.map((seg, sIdx) => {
-                            if (seg === '<n>') {
-                              inTag = true;
-                              return <Text key={sIdx}>{"\n"}</Text>;
-                            }
-                            if (seg === '</n>') {
-                              inTag = false;
-                              return <Text key={sIdx}>{"\n"}</Text>;
-                            }
-                            if (seg === '<pb>' || seg === '</pb>' || seg === '<br>' || seg === '<br/>') {
-                              return <Text key={sIdx}>{"\n"}</Text>;
-                            }
-                            if (seg === '<J>') {
-                              inJesus = true;
-                              return null;
-                            }
-                            if (seg === '</J>') {
-                              inJesus = false;
-                              return null;
-                            }
-                            if (!seg) return null;
-
-                            return (
-                              <Text
-                                key={sIdx}
-                                style={{
-                                  color: vWh[idx.toString()] || userTextColor || (inJesus ? '#f87171' : inTag ? '#93c5fd' : '#cbd5e1'),
-                                  fontWeight: (inTag || inJesus) ? 'bold' : 'normal',
-                                  fontStyle: inTag ? 'italic' : 'normal',
-                                  fontSize: inTag ? globalSettings.fontSize * 0.85 : globalSettings.fontSize
-                                }}
-                              >
-                                {seg}
-                              </Text>
-                            );
-                          })}
-                          <Text>{" "}</Text>
-                        </React.Fragment>
-                      );
-                    });
-                  })()}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          );
-        }}
+        renderItem={renderVerse}
         ListFooterComponent={
           <View className="px-6 py-6 flex-row justify-between items-center pb-12 bg-[#0a0e17]/50 rounded-t-[40px] mt-10">
             <TouchableOpacity
@@ -985,6 +1061,8 @@ export default function BibleReader() {
                         setShowBookmarksModal(false);
                         const index = verses.findIndex(v => v.verse.toString() === vNum);
                         if (index !== -1) {
+                          setActiveVerse(Number(vNum));
+                          setVisibleVerse(Number(vNum));
                           flatListRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.2 });
                         }
                       }}
@@ -1037,7 +1115,7 @@ export default function BibleReader() {
                 {availableBibles.map((config) => (
                   <TouchableOpacity
                     key={config.id}
-                    onPress={() => { setLang(config.id); setShowLangPicker(false); }}
+                    onPress={() => { setLang(config.id); setShowLangPicker(false); setActiveVerse(null); setVisibleVerse(null); }}
                     className={cn(
                       "flex-row items-center justify-between p-4 rounded-2xl mb-3 border",
                       lang === config.id ? "bg-[#195de6] border-[#195de6]" : "bg-[#111621] border-slate-800"
@@ -1115,6 +1193,8 @@ export default function BibleReader() {
                       <TouchableOpacity
                         key={item}
                         onPress={() => {
+                          setActiveVerse(item);
+                          setVisibleVerse(item);
                           setChapter(tempChapter);
                           setShowChapterPicker(false);
                           setPickerStep('chapter');
@@ -1140,6 +1220,8 @@ export default function BibleReader() {
             <TouchableOpacity
               onPress={() => {
                 setChapter(tempChapter);
+                setActiveVerse(null);
+                setVisibleVerse(null);
                 setShowChapterPicker(false);
                 setPickerStep('chapter');
                 router.setParams({ chapter: tempChapter.toString(), verse: '' });
@@ -1203,7 +1285,7 @@ export default function BibleReader() {
         title={`${currentBookName} ${chapter}`}
         lang={bibleTtsLang(availableBibles, lang)}
         scopes={readScopes}
-        defaultScopeId="chapter"
+        defaultScopeId={activeVerse || selectedVerse ? 'verse' : 'chapter'}
       />
     </View >
   );

@@ -414,6 +414,8 @@ export const mg: TranslationSchema = {
   tts_voice_download_size: "Alaina ({{size}} Mo)",
   tts_voice_select_hint: "Tsindrio hisafidian'io feo io",
   tts_voice_selected: "Feo voafidy ho an'ity fiteny ity",
+  tts_voice_search: "Hitady feo...",
+  tts_voice_no_result: "Tsy misy feo mifanaraka amin'ny fikarohana.",
   tts_phone_fallback: "Tsy misy feo voalaina ho an'ity fiteny ity : ny feon'ny finday no hampiasaina (tsy misy Internet).",
   tts_voice_ready_offline: "Feo : {{name}} — mandeha tsy misy Internet.",
   tts_read_title: "Vakio mafy",

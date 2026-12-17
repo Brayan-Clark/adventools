@@ -414,6 +414,8 @@ export const fr: TranslationSchema = {
   tts_voice_download_size: "Télécharger ({{size}} Mo)",
   tts_voice_select_hint: "Appuyer pour choisir cette voix",
   tts_voice_selected: "Voix choisie pour cette langue",
+  tts_voice_search: "Rechercher une voix...",
+  tts_voice_no_result: "Aucune voix ne correspond à votre recherche.",
   tts_phone_fallback: "Aucune voix téléchargée pour cette langue : la voix du téléphone sera utilisée (hors ligne).",
   tts_voice_ready_offline: "Voix : {{name}} — fonctionne hors ligne.",
   tts_read_title: "Lire à voix haute",

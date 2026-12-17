@@ -9,6 +9,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { InferenceSession, Tensor } from 'onnxruntime-react-native';
 import { mmsVoiceDir } from './catalog';
+import { normalizeText } from './mg-text';
 
 const plainPath = (uri: string) => uri.replace(/^file:\/\//, '');
 
@@ -91,6 +92,15 @@ export async function synthesizeMms(
   const { session, vocab, sampleRate } = await load(voiceId);
   let text = sentence.trim();
   if (!text) return null;
+  // Voix malgache MMS : les chiffres, dates et montants sont lus en mots
+  // malgaches (comme pour MG-Voca), sinon la voix bute dessus.
+  if (voiceId === 'mms-mg') {
+    try {
+      text = normalizeText(text);
+    } catch {
+      /* on garde le texte tel quel */
+    }
+  }
 
   let ids = encode(text, vocab);
   if (!ids.length) return null;

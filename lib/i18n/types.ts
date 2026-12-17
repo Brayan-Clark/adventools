@@ -418,6 +418,8 @@ export interface TranslationSchema {
   tts_voice_download_size: string;
   tts_voice_select_hint: string;
   tts_voice_selected: string;
+  tts_voice_search: string;
+  tts_voice_no_result: string;
   tts_phone_fallback: string;
   tts_voice_ready_offline: string;
   tts_read_title: string;

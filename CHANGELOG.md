@@ -2,6 +2,19 @@
 
 Toutes les modifications notables apportées à ce projet seront documentées dans ce fichier.
 
+## [1.3.9] - 2026-12-17
+
+### 🐛 Corrections
+- *Bible* : la lecture « Verset » lit bien le verset choisi. La feuille de lecture affiche les numéros de versets et permet d'en choisir un précis (par exemple le 22 en bas de page) au lieu de rester bloquée sur le premier verset visible en haut.
+- *Lecture à voix haute* : les numéros de versets et de chapitres ne sont plus lus dans la Bible, ce qui rend la lecture plus fluide. Pour la voix malgache MMS, les chiffres, dates, heures et montants sont convertis en mots malgaches comme avec MG-Voca.
+- *Réglages → Voix de lecture* : champ de recherche pour filtrer la liste des voix, et message clair quand aucune voix ne correspond.
+
+### ⚡ Optimisations
+- *Bible* : chaque ligne de verset est mémoïsée ; le défilement ne redessine plus tous les versets affichés.
+- *Bible* : le contenu de tout un livre n'est chargé qu'au moment de lancer la lecture « Livre », et non plus à chaque ouverture de la feuille de lecture.
+
+---
+
 ## [1.3.8] - 2026-12-17
 
 ### ✨ Nouveautés

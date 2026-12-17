@@ -1,6 +1,6 @@
 import { Play, Volume2, X } from 'lucide-react-native';
-import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, ScrollView, TouchableOpacity, View } from 'react-native';
 import { AppText as Text } from '@/components/ui/AppText';
 import { useSettings } from '@/lib/settings-context';
 import { useToast } from '@/lib/toast-context';
@@ -13,6 +13,15 @@ export interface ReadScope {
   id: string;
   label: string;
   items: string[];
+  /**
+   * Choix précis à l'intérieur de la portée (ex. les numéros de versets).
+   * Quand `choices` est présent, un seul élément est lu : celui choisi.
+   */
+  choices?: string[];
+  /** Index du choix sélectionné à l'ouverture. */
+  initialChoice?: number;
+  /** Chargement différé (ex. tout un livre de la Bible) : appelé au moment de lire. */
+  loadItems?: () => Promise<string[]>;
 }
 
 interface ReadSheetProps {
@@ -46,9 +55,19 @@ export default function ReadSheet({ visible, onClose, title, lang, scopes, defau
   const [langSel, setLangSel] = useState(lang);
   const [speed, setSpeed] = useState(settings.ttsSpeed || 1);
   const [voiceName, setVoiceName] = useState<string | null>(null);
+  const [choice, setChoice] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const loadedScopes = useRef<Record<string, string[]>>({});
 
   const usableScopes = useMemo(
-    () => scopes.map((s) => ({ ...s, items: s.items.map((x) => String(x || '').trim()).filter(Boolean) })).filter((s) => s.items.length > 0),
+    () =>
+      scopes
+        .map((s) => {
+          const raw = (loadedScopes.current[s.id] || s.items || []).map((x) => String(x || '').trim());
+          // Avec des choix (numéros de versets), on garde l'alignement des index.
+          return { ...s, items: s.choices?.length ? raw : raw.filter(Boolean) };
+        })
+        .filter((s) => s.items.length > 0 || !!s.loadItems),
     [scopes],
   );
 
@@ -59,6 +78,13 @@ export default function ReadSheet({ visible, onClose, title, lang, scopes, defau
     const preferred = defaultScopeId && usableScopes.some((s) => s.id === defaultScopeId) ? defaultScopeId : usableScopes[0]?.id || '';
     setScopeId(preferred);
   }, [visible, lang, defaultScopeId, usableScopes.length, settings.ttsSpeed]);
+
+  const activeScope = usableScopes.find((s) => s.id === scopeId) || usableScopes[0];
+
+  useEffect(() => {
+    if (!visible) return;
+    setChoice(Math.max(0, activeScope?.initialChoice ?? 0));
+  }, [visible, scopeId, activeScope?.initialChoice]);
 
   // Voix installée pour la langue choisie (sinon : voix du téléphone).
   useEffect(() => {
@@ -83,18 +109,32 @@ export default function ReadSheet({ visible, onClose, title, lang, scopes, defau
     };
   }, [visible, langSel, settings.ttsVoiceByLang]);
 
-  const activeScope = usableScopes.find((s) => s.id === scopeId) || usableScopes[0];
-
-  const startReading = () => {
-    if (!activeScope) return;
-    updateSettings({ ttsSpeed: speed });
-    readAloud(activeScope.items, {
-      lang: langSel,
-      rate: speed,
-      title,
-      onError: (message) => showToast(`${t('tts_read_error')} : ${message}`, 'error'),
-    });
-    onClose();
+  const startReading = async () => {
+    if (!activeScope || loading) return;
+    setLoading(true);
+    try {
+      let items = activeScope.items;
+      if (!items.length && activeScope.loadItems) {
+        items = (await activeScope.loadItems()).map((x) => String(x || '').trim()).filter(Boolean);
+        loadedScopes.current[activeScope.id] = items;
+      }
+      if (!items.length) return;
+      const toRead = activeScope.choices?.length
+        ? [items[Math.min(Math.max(choice, 0), items.length - 1)]].filter(Boolean)
+        : items;
+      updateSettings({ ttsSpeed: speed });
+      readAloud(toRead, {
+        lang: langSel,
+        rate: speed,
+        title,
+        onError: (message) => showToast(`${t('tts_read_error')} : ${message}`, 'error'),
+      });
+      onClose();
+    } catch (err) {
+      showToast(`${t('tts_read_error')} : ${String((err as Error)?.message || err)}`, 'error');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -140,6 +180,33 @@ export default function ReadSheet({ visible, onClose, title, lang, scopes, defau
               </>
             )}
 
+            {!!activeScope?.choices?.length && (
+              <>
+                <Text className="text-slate-500 text-[10px] font-bold uppercase tracking-wider mb-2">
+                  {activeScope.label}
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
+                  className="mb-4"
+                >
+                  {activeScope.choices.map((label, idx) => {
+                    const active = idx === choice;
+                    return (
+                      <TouchableOpacity
+                        key={`${label}-${idx}`}
+                        onPress={() => setChoice(idx)}
+                        className={`min-w-[44px] px-3 py-2 rounded-xl border items-center ${active ? 'bg-primary/20 border-primary/50' : 'bg-slate-950 border-slate-800'}`}
+                      >
+                        <Text className={`text-xs font-bold ${active ? 'text-primary' : 'text-slate-300'}`}>{label}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            )}
+
             <Text className="text-slate-500 text-[10px] font-bold uppercase tracking-wider mb-2">{t('tts_lang_reading')}</Text>
             <View className="flex-row flex-wrap gap-2 mb-4">
               {READ_LANGS.map((l) => {
@@ -182,10 +249,14 @@ export default function ReadSheet({ visible, onClose, title, lang, scopes, defau
 
             <TouchableOpacity
               onPress={startReading}
-              disabled={!activeScope}
-              className={`flex-row items-center justify-center py-4 rounded-2xl ${activeScope ? 'bg-primary' : 'bg-slate-800 opacity-50'}`}
+              disabled={!activeScope || loading}
+              className={`flex-row items-center justify-center py-4 rounded-2xl ${activeScope && !loading ? 'bg-primary' : 'bg-slate-800 opacity-50'}`}
             >
-              <Play size={18} color="white" fill="white" />
+              {loading ? (
+                <ActivityIndicator size="small" color="white" />
+              ) : (
+                <Play size={18} color="white" fill="white" />
+              )}
               <Text className="text-white font-bold ml-2">{t('tts_read_button')}</Text>
             </TouchableOpacity>
           </ScrollView>
