@@ -2,6 +2,20 @@
 
 Toutes les modifications notables apportées à ce projet seront documentées dans ce fichier.
 
+## [1.3.7] - 2026-12-17
+
+### ✨ Nouveautés
+- *Mofon'aina* : La méditation du jour est **lue par une vraie voix malgache** (MG-Voca), et non plus par la voix française du téléphone sur une transcription approchée. Deux voix au choix : **Vehivavy** (femme) ou **Lehilahy** (homme). Les nombres, les dates, les heures et les montants en ariary sont dits en malgache (« faha-10 » → « fahafolo », « 18/11/2026 » → « valo ambin'ny folo Novambra… »).
+- La voix se télécharge **une seule fois** (21 Mo), à la première lecture ou depuis les paramètres ; elle fonctionne ensuite **sans Internet**. Sans elle, la lecture se fait comme avant avec la voix du téléphone.
+- *Paramètres* : nouveau groupe **Voix malgache** — choisir la voix (un extrait est lu pour l'entendre), télécharger ou supprimer la voix.
+
+### 🔧 Technique
+- Synthèse sur le téléphone avec ONNX Runtime ; la phrase suivante est calculée pendant que la précédente est lue, sans blanc entre elles.
+- Traitement du texte malgache transposé de mg-voca (Apache 2.0), vérifié identique à l'original (même empreinte, mêmes jetons).
+- Construction de l'APK : 4 Go de mémoire pour Gradle (bibliothèques natives d'ONNX Runtime).
+
+---
+
 ## [1.3.6] - 2026-11-01
 
 ### ✨ Nouveautés
