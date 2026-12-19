@@ -20,33 +20,23 @@ export function plainTextFromMarkdown(text: string): string {
 // Découpe un texte en morceaux d'au plus `max` caractères, sur les fins de
 // phrase puis les virgules et les espaces : la première phrase sonne vite.
 export function splitForSpeech(text: string, max = 260): string[] {
-  const sentences = String(text || '').replace(/\s+/g, ' ').trim().split(/(?<=[.!?…;:])\s+/).filter(Boolean);
+  if (!Number.isInteger(max) || max < 2) throw new RangeError('max');
+  const sentences = String(text || '').replace(/\s+/g, ' ').trim()
+    .replace(/([.!?…;:؟।]) /g, '$1\n').split('\n');
   const out: string[] = [];
   for (const s of sentences) {
     let rest = s;
     while (rest.length > max) {
-      let cut = rest.lastIndexOf(', ', max);
+      let cut = rest.lastIndexOf(', ', max - 1);
       if (cut < max / 3) cut = rest.lastIndexOf(' ', max);
-      if (cut < max / 3) cut = max;
+      if (cut < max / 3) {
+        cut = max - 1;
+        if (cut > 0 && /[\uD800-\uDBFF]/.test(rest[cut])) cut--;
+      }
       out.push(rest.slice(0, cut + 1).trim());
       rest = rest.slice(cut + 1).trim();
     }
     if (rest) out.push(rest);
-  }
-  return out;
-}
-
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-export function toBase64(bytes: Uint8Array): string {
-  let out = '';
-  let i = 0;
-  for (; i + 2 < bytes.length; i += 3) {
-    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + B64[(n >> 6) & 63] + B64[n & 63];
-  }
-  if (i < bytes.length) {
-    const n = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8);
-    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + (i + 1 < bytes.length ? B64[(n >> 6) & 63] : '=') + '=';
   }
   return out;
 }

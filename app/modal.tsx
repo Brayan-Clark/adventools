@@ -1,3 +1,4 @@
+import { readNotePin, changeNotePin } from '@/lib/note-pin';
 import { exportAllAppData, importAllAppData, readBackupFile } from '@/lib/backup-utils';
 import { performUpdateCheck } from '@/lib/updater';
 import { getAvailableBibles } from '@/lib/bible';
@@ -6,8 +7,7 @@ import { useSettings } from '@/lib/settings-context';
 import { useToast } from '@/lib/toast-context';
 import { useAlert } from '@/lib/alert-context';
 import { clearHistory } from '@/lib/user-storage';
-import { VOICES, isVoiceInstalled, downloadVoice, removeVoice, voiceSizeMb, type VoiceDef } from '@/lib/tts/catalog';
-import { readAloud, stopReading } from '@/lib/tts/reader';
+import VoiceSettings from '@/components/ui/VoiceSettings';
 import { getSsCategories, resolveSsCategory } from '@/lib/sabbath-school';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
@@ -27,15 +27,13 @@ import {
   Languages,
   RefreshCcw,
   Save,
-  Search,
   Shield,
   Trash2,
   Type,
   User,
   X,
   Bell,
-  Clock,
-  Volume2
+  Clock
 } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Modal, Platform, KeyboardAvoidingView, ScrollView, Switch, TextInput, TouchableOpacity, View } from 'react-native';
@@ -60,72 +58,6 @@ export default function Settings() {
   } = useTranslation();
   const { showToast } = useToast();
   const { showAlert } = useAlert();
-  // Voix téléchargeables : installées ? Téléchargement en cours : 0…1.
-  const [installedVoices, setInstalledVoices] = useState<Record<string, boolean>>({});
-  const [voiceProgress, setVoiceProgress] = useState<Record<string, number | null>>({});
-  const [voiceQuery, setVoiceQuery] = useState('');
-  const refreshVoices = async () => {
-    const entries = await Promise.all(VOICES.map(async (v) => [v.id, await isVoiceInstalled(v.id)] as const));
-    setInstalledVoices(Object.fromEntries(entries));
-  };
-  useEffect(() => {
-    refreshVoices();
-  }, []);
-  const isBusy = (id: string) => voiceProgress[id] !== null && voiceProgress[id] !== undefined;
-  const tryVoice = (voice: VoiceDef) => {
-    readAloud([t('tts_voice_try')], { lang: voice.lang, voiceId: voice.id, speaker: globalSettings.mgVoice ?? 0 });
-  };
-  const tryMgVoice = (speaker: 0 | 1) => {
-    readAloud([t('tts_voice_try')], { lang: 'mg', voiceId: 'mgvoca', speaker });
-  };
-  const selectVoice = (voice: VoiceDef) => {
-    updateSettings({ ttsVoiceByLang: { ...(globalSettings.ttsVoiceByLang || {}), [voice.lang]: voice.id } });
-    tryVoice(voice);
-  };
-  const onVoiceTap = (voice: VoiceDef) => {
-    if (isBusy(voice.id)) return;
-    if (installedVoices[voice.id]) {
-      selectVoice(voice);
-      return;
-    }
-    setVoiceProgress((p) => ({ ...p, [voice.id]: 0 }));
-    downloadVoice(voice.id, (f) => setVoiceProgress((p) => ({ ...p, [voice.id]: f })))
-      .then(async () => {
-        await refreshVoices();
-        selectVoice(voice);
-      })
-      .catch((err) => showToast(`${t('tts_download_failed')} : ${String(err?.message || err)}`, 'error'))
-      .finally(() => setVoiceProgress((p) => ({ ...p, [voice.id]: null })));
-  };
-  const onVoiceDelete = (voice: VoiceDef) => {
-    if (isBusy(voice.id)) return;
-    showAlert({
-      title: t(voice.labelKey as any),
-      message: t('tts_voice_remove_msg'),
-      type: 'error',
-      confirmText: t('delete'),
-      cancelText: t('cancel'),
-      onConfirm: async () => {
-        stopReading();
-        await removeVoice(voice.id);
-        const prefs = { ...(globalSettings.ttsVoiceByLang || {}) };
-        if (prefs[voice.lang] === voice.id) {
-          delete prefs[voice.lang];
-          await updateSettings({ ttsVoiceByLang: prefs });
-        }
-        await refreshVoices();
-        showToast(t('tts_voice_removed'), 'success');
-      },
-    });
-  };
-  const isSelectedVoice = (voice: VoiceDef) => {
-    const pref = globalSettings.ttsVoiceByLang?.[voice.lang];
-    if (pref) return pref === voice.id;
-    // Sans préférence enregistrée : la première voix installée de la langue
-    // (MG-Voca pour le malgache) est celle utilisée par la lecture.
-    const firstInstalled = VOICES.find((v) => v.lang === voice.lang && installedVoices[v.id]);
-    return firstInstalled?.id === voice.id;
-  };
   const [userImage, setUserImage] = useState<string | null>(null);
   const [userDepartments, setUserDepartments] = useState<string[]>([]);
   const [isDeptModalVisible, setIsDeptModalVisible] = useState(false);
@@ -173,11 +105,11 @@ export default function Settings() {
   const [importData, setImportData] = useState<any>(null);
   const [importSummary, setImportSummary] = useState<any[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
-  
+
   // Export states
   const [isExportModalVisible, setIsExportModalVisible] = useState(false);
   const [selectedExportKeys, setSelectedExportKeys] = useState<string[]>(['hymnes', 'bible', 'notes', 'profile', 'others']);
-  
+
   const exportGroups = [
     { id: 'hymnes', label: "Cantiques (Favoris & Éditions)" },
     { id: 'bible', label: "Bible (Signets, Favoris & Surlignage)" },
@@ -440,8 +372,11 @@ export default function Settings() {
       showToast("L'ancien code PIN est incorrect.", 'error');
       return;
     }
-    if (newPinInput.length >= 4) {
-      await AsyncStorage.setItem('adventools_note_lock_pin', newPinInput);
+    if (/^\d{4,8}$/.test(newPinInput)) {
+      if (!(await changeNotePin(oldPinInput, newPinInput).catch(() => false))) {
+        showToast(t('note_pin_error'), 'error');
+        return;
+      }
       setNewPinInput('');
       setOldPinInput('');
       setIsPinModalVisible(false);
@@ -533,91 +468,90 @@ export default function Settings() {
         <View className="w-10" />
       </View>
 
-      <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
+      {/* Tab Switcher */}
+      <View className="px-4 my-3">
+        <View className="flex-row bg-slate-900 p-1 rounded-2xl border border-slate-800/50">
+          <TabButton
+            active={activeTab === 'general'}
+            label={t('tab_general')}
+            icon={<User size={14} />}
+            onPress={() => setActiveTab('general')}
+          />
+          <TabButton
+            active={activeTab === 'reading'}
+            label={t('tab_reading')}
+            icon={<BookOpen size={14} />}
+            onPress={() => setActiveTab('reading')}
+          />
+          <TabButton
+            active={activeTab === 'system'}
+            label={t('tab_system')}
+            icon={<Save size={14} />}
+            onPress={() => setActiveTab('system')}
+          />
+          <TabButton
+            active={activeTab === 'support'}
+            label={t('tab_support')}
+            icon={<CircleHelp size={14} />}
+            onPress={() => setActiveTab('support')}
+          />
+        </View>
+      </View>
 
-        {/* Modern Profile Header */}
-        <View className="px-6 pt-8 pb-10 bg-slate-900/30">
-          <View className="flex-row items-center">
-            <View className="relative">
-              <TouchableOpacity onPress={pickImage} activeOpacity={0.8} className="w-20 h-20 rounded-3xl bg-slate-800 border-2 border-slate-700 items-center justify-center overflow-hidden">
-                {userImage ? (
-                  <Image source={{ uri: userImage }} className="w-full h-full" />
-                ) : (
-                  <User size={40} color="#475569" />
-                )}
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={pickImage}
-                className="absolute -bottom-1 -right-1 w-7 h-7 rounded-lg bg-primary items-center justify-center border-2 border-background-dark shadow-lg"
-              >
-                <Camera size={12} color="white" />
-              </TouchableOpacity>
-            </View>
+      <ScrollView key={activeTab} className="flex-1" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        {activeTab === 'general' && (
+          <View className="px-6 pt-8 pb-10 bg-slate-900/30">
+            <View className="flex-row items-center">
+              <View className="relative">
+                <TouchableOpacity onPress={pickImage} activeOpacity={0.8} className="w-20 h-20 rounded-3xl bg-slate-800 border-2 border-slate-700 items-center justify-center overflow-hidden">
+                  {userImage ? (
+                    <Image source={{ uri: userImage }} className="w-full h-full" />
+                  ) : (
+                    <User size={40} color="#475569" />
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={pickImage}
+                  className="absolute -bottom-1 -right-1 w-7 h-7 rounded-lg bg-primary items-center justify-center border-2 border-background-dark shadow-lg"
+                >
+                  <Camera size={12} color="white" />
+                </TouchableOpacity>
+              </View>
 
-            <View className="ml-5 flex-1">
-              <TouchableOpacity
-                onPress={() => {
-                  setTempName(globalSettings.userName || 'Fianatra Baiboly');
-                  setIsNameEditVisible(true);
-                }}
-              >
-                <Text className="text-xl font-bold text-white mb-1" style={{ fontFamily: 'Lexend_700Bold' }}>{globalSettings.userName || 'Fianatra Baiboly'}</Text>
-                <View className="flex-row items-center flex-wrap gap-2">
-                  <View className="bg-slate-800/80 px-3 py-1 rounded-full border border-slate-700">
-                    <Text className="text-slate-400 text-[10px] font-bold uppercase tracking-wider">{userEDS}</Text>
+              <View className="ml-5 flex-1">
+                <TouchableOpacity
+                  onPress={() => {
+                    setTempName(globalSettings.userName || 'Fianatra Baiboly');
+                    setIsNameEditVisible(true);
+                  }}
+                >
+                  <Text className="text-xl font-bold text-white mb-1" style={{ fontFamily: 'Lexend_700Bold' }}>{globalSettings.userName || 'Fianatra Baiboly'}</Text>
+                  <View className="flex-row items-center flex-wrap gap-2">
+                    <View className="bg-slate-800/80 px-3 py-1 rounded-full border border-slate-700">
+                      <Text className="text-slate-400 text-[10px] font-bold uppercase tracking-wider">{userEDS}</Text>
+                    </View>
+
+                    {userDepartments.length > 0 && (
+                      <TouchableOpacity onPress={() => setIsDeptModalVisible(true)} className="bg-primary/20 px-3 py-1 rounded-full border border-primary/30">
+                        <Text className="text-primary text-[10px] font-bold uppercase tracking-wider">
+                          {userDepartments.length > 1
+                            ? `${userDepartments[0]} +${userDepartments.length - 1}`
+                            : userDepartments[0]}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+
+                    {userDepartments.length === 0 && (
+                      <TouchableOpacity onPress={() => setIsDeptModalVisible(true)}>
+                        <Text className="text-slate-600 text-xs italic">{t('add_department' as any)}</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
-
-                  {userDepartments.length > 0 && (
-                    <TouchableOpacity onPress={() => setIsDeptModalVisible(true)} className="bg-primary/20 px-3 py-1 rounded-full border border-primary/30">
-                      <Text className="text-primary text-[10px] font-bold uppercase tracking-wider">
-                        {userDepartments.length > 1
-                          ? `${userDepartments[0]} +${userDepartments.length - 1}`
-                          : userDepartments[0]}
-                      </Text>
-                    </TouchableOpacity>
-                  )}
-
-                  {userDepartments.length === 0 && (
-                    <TouchableOpacity onPress={() => setIsDeptModalVisible(true)}>
-                      <Text className="text-slate-600 text-xs italic">{t('add_department' as any)}</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              </TouchableOpacity>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
-        </View>
-
-        {/* Tab Switcher */}
-        <View className="px-6 mb-8 mt-4">
-          <View className="flex-row bg-slate-900 p-1 rounded-2xl border border-slate-800/50">
-            <TabButton
-              active={activeTab === 'general'}
-              label={t('tab_general')}
-              icon={<User size={14} />}
-              onPress={() => setActiveTab('general')}
-            />
-            <TabButton
-              active={activeTab === 'reading'}
-              label={t('tab_reading')}
-              icon={<BookOpen size={14} />}
-              onPress={() => setActiveTab('reading')}
-            />
-            <TabButton
-              active={activeTab === 'system'}
-              label={t('tab_system')}
-              icon={<Save size={14} />}
-              onPress={() => setActiveTab('system')}
-            />
-            <TabButton
-              active={activeTab === 'support'}
-              label={t('tab_support')}
-              icon={<CircleHelp size={14} />}
-              onPress={() => setActiveTab('support')}
-            />
-          </View>
-        </View>
-
+        )}
         <View className="px-6 pb-20">
           {activeTab === 'general' && (
             <>
@@ -645,6 +579,25 @@ export default function Settings() {
                   label={t('language')}
                   value={globalSettings.language}
                   onPress={() => setIsLangModalVisible(true)}
+                />
+                <SettingItem
+                  icon={<BookOpen size={18} color="#64748b" />}
+                  label={t('eds_class')}
+                  value={userEDS}
+                  onPress={openEDSModal}
+                />
+                <SettingItem
+                  icon={<Shield size={18} color="#64748b" />}
+                  label={t('my_departments')}
+                  value={
+                    userDepartments.map(id => {
+                      const d = availableDepartments.find(ad => ad.id === id);
+                      if (!d) return id;
+                      const langKey = globalSettings.language === 'Malagasy' ? 'mg' : (globalSettings.language === 'English' ? 'en' : 'fr');
+                      return d.translations[langKey] || d.translations.fr || d.id;
+                    }).join(', ')
+                  }
+                  onPress={() => setIsDeptModalVisible(true)}
                   isLast
                 />
               </SettingsGroup>
@@ -733,28 +686,8 @@ export default function Settings() {
                   isLast
                 />
               </SettingsGroup>
-
-              <SettingsGroup title={t('account_group')}>
-                <SettingItem
-                  icon={<BookOpen size={18} color="#64748b" />}
-                  label={t('eds_class')}
-                  value={userEDS}
-                  onPress={openEDSModal}
-                />
-                <SettingItem
-                  icon={<Shield size={18} color="#64748b" />}
-                  label={t('my_departments')}
-                  value={
-                    userDepartments.map(id => {
-                      const d = availableDepartments.find(ad => ad.id === id);
-                      if (!d) return id;
-                      const langKey = globalSettings.language === 'Malagasy' ? 'mg' : (globalSettings.language === 'English' ? 'en' : 'fr');
-                      return d.translations[langKey] || d.translations.fr || d.id;
-                    }).join(', ')
-                  }
-                  onPress={() => setIsDeptModalVisible(true)}
-                  isLast
-                />
+              <SettingsGroup title={t('tts_voice_section')}>
+                <VoiceSettings />
               </SettingsGroup>
             </>
           )}
@@ -777,114 +710,17 @@ export default function Settings() {
                 />
               </SettingsGroup>
 
-              <SettingsGroup title={t('tts_voice_section')}>
-                <View className="px-4 py-3 border-b border-slate-800/20 flex-row items-start bg-slate-900">
-                  <View className="w-8 items-center mr-3 pt-0.5">
-                    <Info size={14} color="#60a5fa" />
-                  </View>
-                  <Text className="text-slate-400 text-[11px] leading-4 flex-1">{t('tts_offline_note')}</Text>
-                </View>
-                <View className="px-4 py-3 border-b border-slate-800/20 bg-slate-900">
-                  <View className="flex-row items-center bg-slate-950 border border-slate-800 rounded-xl px-3">
-                    <Search size={15} color="#64748b" />
-                    <TextInput
-                      className="flex-1 text-white text-sm py-2 px-2"
-                      value={voiceQuery}
-                      onChangeText={setVoiceQuery}
-                      placeholder={t('tts_voice_search')}
-                      placeholderTextColor="#64748b"
-                    />
-                    {voiceQuery.length > 0 && (
-                      <TouchableOpacity onPress={() => setVoiceQuery('')}>
-                        <X size={15} color="#64748b" />
-                      </TouchableOpacity>
-                    )}
-                  </View>
-                </View>
-                {VOICES.filter((voice) => {
-                  const q = voiceQuery.trim().toLowerCase();
-                  if (!q) return true;
-                  return `${t(voice.labelKey as any)} ${voice.lang} ${voice.kind}`.toLowerCase().includes(q);
-                }).map((voice) => {
-                  const installed = !!installedVoices[voice.id];
-                  const busy = isBusy(voice.id);
-                  const selected = installed && isSelectedVoice(voice);
-                  const progress = Math.round((voiceProgress[voice.id] || 0) * 100);
-                  return (
-                    <View key={voice.id} className="px-4 py-3 border-b border-slate-800/20 flex-row items-center bg-slate-900">
-                      <View className="w-8 items-center mr-3">
-                        {busy ? (
-                          <ActivityIndicator size="small" color="#3b82f6" />
-                        ) : installed ? (
-                          <Volume2 size={18} color={selected ? '#ec4899' : '#64748b'} />
-                        ) : (
-                          <Download size={18} color="#3b82f6" />
-                        )}
-                      </View>
-                      <TouchableOpacity className="flex-1" onPress={() => onVoiceTap(voice)} disabled={busy}>
-                        <Text className="text-slate-200 font-medium text-sm">{t(voice.labelKey as any)}</Text>
-                        <Text className="text-slate-500 text-[11px] mt-0.5">
-                          {busy
-                            ? `${t('tts_downloading')} ${progress} %`
-                            : installed
-                              ? `${selected ? t('tts_voice_selected') : t('tts_voice_select_hint')} • ${voiceSizeMb(voice)} Mo`
-                              : t('tts_voice_download_size').replace('{{size}}', String(voiceSizeMb(voice)))}
-                        </Text>
-                      </TouchableOpacity>
-                      {installed && !busy && (
-                        <View className="flex-row items-center gap-2 ml-2">
-                          {selected && <Check size={16} color="#ec4899" />}
-                          <TouchableOpacity
-                            onPress={() => onVoiceDelete(voice)}
-                            className="w-8 h-8 rounded-full bg-red-500/10 items-center justify-center"
-                          >
-                            <Trash2 size={15} color="#f87171" />
-                          </TouchableOpacity>
-                        </View>
-                      )}
-                    </View>
-                  );
-                })}
-                {voiceQuery.trim().length > 0 && !VOICES.some((voice) => {
-                  const q = voiceQuery.trim().toLowerCase();
-                  return `${t(voice.labelKey as any)} ${voice.lang} ${voice.kind}`.toLowerCase().includes(q);
-                }) && (
-                  <View className="px-4 py-4 bg-slate-900">
-                    <Text className="text-slate-500 text-xs text-center">{t('tts_voice_no_result')}</Text>
-                  </View>
-                )}
-                {installedVoices['mgvoca'] && ([0, 1] as const).map((speaker) => (
-                  <SettingItem
-                    key={`speaker-${speaker}`}
-                    icon={<Volume2 size={18} color={(globalSettings.mgVoice ?? 0) === speaker ? '#ec4899' : '#64748b'} />}
-                    label={speaker === 0 ? t('tts_voice_female') : t('tts_voice_male')}
-                    onPress={() => {
-                      updateSettings({ mgVoice: speaker, ttsVoiceByLang: { ...(globalSettings.ttsVoiceByLang || {}), mg: 'mgvoca' } });
-                      tryMgVoice(speaker);
-                    }}
-                    rightElement={(globalSettings.mgVoice ?? 0) === speaker ? <Check size={16} color="#ec4899" /> : <View />}
-                  />
-                ))}
-                <SettingItem
-                  icon={<Clock size={18} color="#64748b" />}
-                  label={t('tts_speed')}
-                  value={`${globalSettings.ttsSpeed || 1}×`}
-                  onPress={() => {
-                    const speeds = [0.75, 1, 1.25, 1.5];
-                    const idx = speeds.indexOf(globalSettings.ttsSpeed || 1);
-                    updateSettings({ ttsSpeed: speeds[(idx + 1) % speeds.length] });
-                  }}
-                  isLast
-                />
-              </SettingsGroup>
-
               <SettingsGroup title="Sécurité">
                 <SettingItem
                   icon={<Shield size={18} color="#f59e0b" />}
                   label="Modifier le code PIN des notes"
                   value="Pour les notes verrouillées"
                   onPress={async () => {
-                    const pin = await AsyncStorage.getItem('adventools_note_lock_pin');
+                    const pin = await readNotePin().catch(() => undefined);
+                    if (pin === undefined) {
+                      showToast(t('note_pin_error'), 'error');
+                      return;
+                    }
                     setExistingPin(pin);
                     setOldPinInput('');
                     setNewPinInput('');
@@ -1726,12 +1562,12 @@ function TabButton({ active, label, icon, onPress }: any) {
   return (
     <TouchableOpacity
       onPress={onPress}
-      className={`flex-1 flex-row items-center justify-center py-3 rounded-xl ${active ? 'bg-primary' : ''}`}
+      className={`flex-1 items-center justify-center py-2 rounded-xl ${active ? 'bg-primary' : ''}`}
     >
-      <View className={`${active ? 'text-white' : 'text-slate-500'} mr-1.5`}>
+      <View className={`${active ? 'text-white' : 'text-slate-500'} mb-1`}>
         {React.cloneElement(icon, { color: active ? 'white' : '#64748b' })}
       </View>
-      {active && <Text className="text-white text-[10px] font-bold uppercase tracking-widest">{label}</Text>}
+      <Text className={`text-[11px] font-bold ${active ? 'text-white' : 'text-slate-400'}`}>{label}</Text>
     </TouchableOpacity>
   );
 }

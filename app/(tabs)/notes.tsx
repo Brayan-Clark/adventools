@@ -1,3 +1,5 @@
+import { readNotePin, changeNotePin } from '@/lib/note-pin';
+import { canReadTogether, escapePrintText, journalEntries } from '@/lib/note-list';
 import { BIBLE_REGEX, fetchVerseContent } from '@/lib/bible';
 import { useTranslation } from '@/lib/i18n';
 import { useSettings } from '@/lib/settings-context';
@@ -12,7 +14,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as Print from 'expo-print';
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, BookOpen, Camera, Check, ChevronRight, Edit, Eraser, Folder, Footprints, Heading, Highlighter, Italic, LayoutGrid, List, Lock, Mic, Music, Palette, Paperclip, Pause, Play, Plus, Pin, Printer, Redo2, Search, Share2, Square, Star, StickyNote, Trash2, Undo2, Unlock, User, Video, Volume2, X, Maximize2, Minimize2, Pointer, Activity, Zap, CheckSquare, RotateCcw } from 'lucide-react-native';
+import { ArrowLeft, Ellipsis, ChartNoAxesColumn, FolderPlus, AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, BookOpen, Camera, Check, ChevronRight, Edit, Eraser, Folder, Footprints, Heading, Highlighter, Italic, LayoutGrid, List, Lock, Mic, Music, Palette, Paperclip, Pause, Play, Plus, Pin, Printer, Redo2, Search, Share2, Square, Star, StickyNote, Trash2, Undo2, Unlock, User, Video, Volume2, X, Maximize2, Minimize2, Pointer, Activity, Zap, CheckSquare, RotateCcw } from 'lucide-react-native';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, PanResponder, Platform, Image as RNImage, ScrollView, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { PremiumAlert } from '@/components/ui/PremiumAlert';
@@ -388,6 +390,10 @@ export default function Notes() {
     const [notes, setNotes] = useState<Note[]>([]);
     const [folders, setFolders] = useState<string[]>([]);
     const [selectedFolder, setSelectedFolder] = useState<string>("all");
+    const [searchOpen, setSearchOpen] = useState(false);
+    const [statsOpen, setStatsOpen] = useState(false);
+    const [toolsOpen, setToolsOpen] = useState(false);
+    const [focusMode, setFocusMode] = useState(false);
     const [search, setSearch] = useState("");
 
     // Premium Lock / Pin / Trash States
@@ -405,6 +411,10 @@ export default function Notes() {
     const [showReadSheet, setShowReadSheet] = useState(false);
     const [isMultiSelectActive, setIsMultiSelectActive] = useState(false);
     const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
+    useEffect(() => {
+        setSelectedNoteIds([]);
+        setIsMultiSelectActive(false);
+    }, [selectedFolder, search]);
     const [isPreviewMode, setIsPreviewMode] = useState(false);
     const [showHighlighter, setShowHighlighter] = useState(false);
     const [laserMode, setLaserMode] = useState<'off' | 'dot' | 'trail_red' | 'trail_highlight'>('off');
@@ -470,6 +480,16 @@ export default function Notes() {
     }, []);
 
     useEffect(() => {
+        clearTimeout(historyTimeoutRef.current);
+        setToolsOpen(false);
+        setFocusMode(false);
+        setShowColorPicker(false);
+        setShowHighlighter(false);
+        setShowViewModeAttachments(false);
+        setShowAttachments(false);
+        setLaserMode('off');
+        setIsLaserToolbarExpanded(false);
+        setSelection({ start: 0, end: 0 });
         if (editingNote) {
             if (lastNoteIdRef.current !== editingNote.id) {
                 lastNoteIdRef.current = editingNote.id;
@@ -526,6 +546,12 @@ export default function Notes() {
 
     const undo = () => {
         const { stack, index } = historyState;
+        if (editingNote && index >= 0 && stack[index] !== editingNote.content) {
+            clearTimeout(historyTimeoutRef.current);
+            setHistoryState({ stack: [...stack.slice(0, index + 1), editingNote.content], index });
+            updateCurrentNoteState({ content: stack[index] });
+            return;
+        }
         if (index > 0) {
             const prevContent = stack[index - 1];
             setHistoryState(prev => ({ ...prev, index: prev.index - 1 }));
@@ -551,13 +577,13 @@ export default function Notes() {
     const textColorClass = isDark ? "text-slate-200" : "text-slate-900";
     const placeholderColor = isDark ? "#475569" : "#a1a1aa";
     const activeFont = editingNote?.textStyle?.fontFamily || 'Lexend_400Regular';
-    const dynamicMarkdownStyles = getMarkdownStyles(isDark, activeFont);
+    const dynamicMarkdownStyles = React.useMemo(() => getMarkdownStyles(isDark, activeFont), [isDark, activeFont]);
 
     const handlePrintNote = async () => {
         if (!editingNote) return;
         try {
             // 1. Process standard elements (verses, highlights, footnotes) via processContent
-            let processed = processContent(editingNote.content);
+            let processed = escapePrintText(processContent(editingNote.content));
 
             // 2. Parse inline media markdown
             processed = processed
@@ -630,12 +656,13 @@ export default function Notes() {
 
             const otherImagesHtml = editingNote.attachments?.images
                 ?.filter(img => !printedImages.has(img.trim()))
-                ?.map(img => `<img src="${img}" style="display: block; max-width: 100%; border-radius: 12px; margin: 20px 0; box-shadow: 0 4px 6px rgba(0,0,0,0.05);" />`)
+                ?.map(img => `<img src="${escapePrintText(img)}" style="display: block; max-width: 100%; border-radius: 12px; margin: 20px 0; box-shadow: 0 4px 6px rgba(0,0,0,0.05);" />`)
                 ?.join('') || '';
 
             const template = `
                 <html>
                     <head>
+                        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; style-src 'unsafe-inline'">
                         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no" />
                         <style>
                             body {
@@ -705,7 +732,7 @@ export default function Notes() {
                         </style>
                     </head>
                     <body>
-                        <h1>${editingNote.title || 'Note sans titre'}</h1>
+                        <h1>${escapePrintText(editingNote.title || t('untitled_note'))}</h1>
                         <div class="date">${new Date(editingNote.date).toLocaleString('fr-FR')}</div>
                         <div class="content">${htmlContent}</div>
                         ${otherImagesHtml}
@@ -751,7 +778,7 @@ export default function Notes() {
 
     useEffect(() => {
         if (noteIdParam && notes.length > 0) {
-            const note = notes.find(n => n.id === noteIdParam);
+            const note = notes.find(n => n.id === noteIdParam && !n.isTrash);
             if (note) {
                 if (note.isLocked) {
                     setLockedNoteToUnlock(note);
@@ -790,7 +817,7 @@ export default function Notes() {
 
     const closeNote = async () => {
         if (editingNote) {
-            await handleSaveNote();
+            if (!(await saveEditor())) return;
             setEditingNote(null);
             router.setParams({ id: undefined });
         }
@@ -814,8 +841,8 @@ export default function Notes() {
 
             setNotes(notesWithBg);
             setFolders(savedFolders);
-            const savedPin = await AsyncStorage.getItem('adventools_note_lock_pin');
-            if (savedPin) setPinCode(savedPin);
+            const savedPin = await readNotePin();
+            setPinCode(savedPin || '');
         } catch (e) { console.error(e); }
     };
 
@@ -853,23 +880,32 @@ export default function Notes() {
         setEditingNote(prev => prev ? ({ ...prev, ...partialNote }) : null);
     };
 
+    const saving = useRef(false);
+    const saveEditor = async () => {
+        if (saving.current) return false;
+        saving.current = true;
+        try {
+            await handleSaveNote();
+            return true;
+        } catch {
+            Alert.alert(t('notes'), t('note_save_error'));
+            return false;
+        } finally {
+            saving.current = false;
+        }
+    };
+
     const handleSaveNote = async () => {
         if (!editingNote) return;
 
-        // Discard if empty (no title, no content, no attachments)
+        // Seuls les nouveaux brouillons vides sont ignorés.
         const isEmpty = !editingNote.title.trim() && 
                         (!editingNote.content.trim() || NOTE_TEMPLATES.some(t => t.content === editingNote.content)) && 
                         (!editingNote.attachments?.images?.length) && 
                         (!editingNote.attachments?.videos?.length) && 
                         (!editingNote.attachments?.voice?.length);
         
-        if (isEmpty) {
-            await deleteNoteFromDb(editingNote.id);
-            await AsyncStorage.removeItem(`@note_bg_style_${editingNote.id}`);
-            await AsyncStorage.removeItem(`@note_text_style_${editingNote.id}`);
-            setNotes(notes.filter(n => n.id !== editingNote.id));
-            return;
-        }
+        if (isEmpty && !notes.some(n => n.id === editingNote.id)) return;
 
         await saveNote(editingNote);
         if (editingNote.bgStyle) {
@@ -887,6 +923,7 @@ export default function Notes() {
     };
 
     const addToHistory = async (note: Note) => {
+        if (note.isLocked || note.isTrash) return;
         try {
             await saveHistory({
                 type: 'note',
@@ -906,7 +943,7 @@ export default function Notes() {
         
         if (editingNote.isLocked) {
             updateCurrentNoteState({ isLocked: false });
-            setAlertConfig({ visible: true, title: "Note déverrouillée", message: "Cette note n'est plus chiffrée.", type: 'success' });
+            setAlertConfig({ visible: true, title: "Note déverrouillée", message: "Le code PIN ne sera plus demandé pour cette note.", type: 'success' });
         } else {
             if (!pinCode) {
                 setIsSettingPinCode(true);
@@ -914,7 +951,7 @@ export default function Notes() {
                 setIsPinCodeModalVisible(true);
             } else {
                 updateCurrentNoteState({ isLocked: true });
-                setAlertConfig({ visible: true, title: "Note verrouillée", message: "Cette note est désormais chiffrée. Elle n'affichera aucun aperçu dans le journal principal.", type: 'success' });
+                setAlertConfig({ visible: true, title: "Note verrouillée", message: "Le code PIN sera demandé pour ouvrir cette note.", type: 'success' });
             }
         }
     };
@@ -930,7 +967,7 @@ export default function Notes() {
     };
 
     const handleSelectAll = () => {
-        const visibleIds = filteredNotes.map(n => n.id);
+        const visibleIds = filteredNotes.filter(n => !n.isLocked).map(n => n.id);
         setSelectedNoteIds(visibleIds);
     };
 
@@ -941,12 +978,9 @@ export default function Notes() {
 
     const handleRestoreSelected = async () => {
         if (selectedNoteIds.length === 0) return;
-        const updatedNotes = notes.map(n => {
-            if (!selectedNoteIds.includes(n.id)) return n;
-            const u = { ...n, isTrash: false, deletedAt: undefined };
-            saveNote(u);
-            return u;
-        });
+        const updatedNotes = notes.map(n => selectedNoteIds.includes(n.id)
+            ? { ...n, isTrash: false, deletedAt: undefined } : n);
+        for (const n of updatedNotes) if (selectedNoteIds.includes(n.id)) await saveNote(n);
         setNotes(updatedNotes);
         setIsMultiSelectActive(false);
         setSelectedNoteIds([]);
@@ -956,7 +990,12 @@ export default function Notes() {
     const handleDeleteSelected = async () => {
         if (selectedNoteIds.length === 0) return;
         const inTrash = selectedFolder === 'trash';
-        const idsSnap = [...selectedNoteIds];
+        const idsSnap = filteredNotes.filter(n => selectedNoteIds.includes(n.id)).map(n => n.id);
+        if (!idsSnap.length) return;
+        if (notes.some(n => idsSnap.includes(n.id) && n.isLocked)) {
+            Alert.alert(t('note_locked'), t('note_locked_delete'));
+            return;
+        }
         const doDelete = async () => {
             if (inTrash) {
                 for (const id of idsSnap) {
@@ -969,9 +1008,9 @@ export default function Notes() {
                 const updated = notes.map(n => {
                     if (!idsSnap.includes(n.id)) return n;
                     const u = { ...n, isTrash: true, deletedAt: Date.now() };
-                    saveNote(u);
                     return u;
                 });
+                for (const n of updated) if (idsSnap.includes(n.id)) await saveNote(n);
                 setNotes(updated);
             }
             setIsMultiSelectActive(false);
@@ -998,7 +1037,7 @@ export default function Notes() {
             }
             setNotes(prev => prev.filter(n => !n.isTrash));
         };
-        if (hasLocked && pinCode) {
+        if (hasLocked) {
             setAlertConfig({
                 visible: true, title: 'PIN requis',
                 message: 'La corbeille contient des notes verrouillées. Entrez votre PIN pour confirmer.',
@@ -1018,21 +1057,32 @@ export default function Notes() {
         }
     };
 
-        const handleSubmitPin = async () => {
+    const cancelPin = () => {
+        setIsPinCodeModalVisible(false);
+        setIsSettingPinCode(false);
+        setPinInput('');
+        setLockedNoteToUnlock(null);
+        setLockedNoteToDelete(null);
+    };
+
+    const handleSubmitPin = async () => {
         if (pinInput.length < 4) {
             setAlertConfig({ visible: true, title: "Code trop court", message: "Le code PIN doit comporter au moins 4 chiffres.", type: 'error' });
             return;
         }
 
         if (isSettingPinCode) {
+            if (!(await changeNotePin('', pinInput).catch(() => false))) {
+                Alert.alert(t('notes'), t('note_pin_error'));
+                return;
+            }
             setPinCode(pinInput);
-            await AsyncStorage.setItem('adventools_note_lock_pin', pinInput);
             setIsSettingPinCode(false);
             setIsPinCodeModalVisible(false);
             updateCurrentNoteState({ isLocked: true });
             setAlertConfig({ visible: true, title: "Code PIN configuré", message: "Votre code PIN a été enregistré avec succès et la note a été verrouillée.", type: 'success' });
         } else if (lockedNoteToUnlock) {
-            if (pinInput === pinCode) {
+            if (pinInput === await readNotePin().catch(() => null)) {
                 const note = lockedNoteToUnlock;
                 setLockedNoteToUnlock(null);
                 setIsPinCodeModalVisible(false);
@@ -1040,11 +1090,11 @@ export default function Notes() {
                 setIsPreviewMode(true);
                 addToHistory(note);
             } else {
-                setAlertConfig({ visible: true, title: "Code PIN incorrect", message: "Le code saisi est invalide.", type: 'error' });
+                Alert.alert(t('notes'), t('note_pin_error'));
                 setPinInput("");
             }
         } else if (lockedNoteToDelete) {
-            if (pinInput === pinCode) {
+            if (pinInput === await readNotePin().catch(() => null)) {
                 const target = lockedNoteToDelete;
                 setLockedNoteToDelete(null);
                 setIsPinCodeModalVisible(false);
@@ -1061,7 +1111,7 @@ export default function Notes() {
                     performDeleteNote(target);
                 }
             } else {
-                setAlertConfig({ visible: true, title: "Code PIN incorrect", message: "Le code saisi est invalide.", type: 'error' });
+                Alert.alert(t('notes'), t('note_pin_error'));
                 setPinInput("");
             }
         }
@@ -1135,7 +1185,7 @@ export default function Notes() {
         const note = notes.find(n => n.id === id);
         if (!note) return;
 
-        if (note.isLocked && pinCode) {
+        if (note.isLocked) {
             setLockedNoteToDelete(note);
             setPinInput("");
             setIsPinCodeModalVisible(true);
@@ -1157,7 +1207,7 @@ export default function Notes() {
             content: template?.content || "", 
             date: Date.now(), 
             color: template?.color,
-            folder: selectedFolder !== 'all' ? selectedFolder : undefined 
+            folder: selectedFolder !== 'all' && selectedFolder !== 'trash' ? selectedFolder : undefined
         };
         setEditingNote(n); 
         setIsPreviewMode(type === 'draw');
@@ -1438,66 +1488,62 @@ export default function Notes() {
         return true;
     };
 
-    const filteredNotes = notes.filter(n => {
-        const m = (n.title + n.content).toLowerCase().includes(search.toLowerCase());
-        if (selectedFolder === 'trash') {
-            return m && !!n.isTrash;
+    const filteredNotes = React.useMemo(() => journalEntries(notes, selectedFolder, search), [notes, selectedFolder, search]);
+    const counts = React.useMemo(() => {
+        const map = new Map<string, number>();
+        for (const n of notes) {
+            const key = n.isTrash ? 'trash' : 'all';
+            map.set(key, (map.get(key) || 0) + 1);
+            if (n.folder && !n.isTrash) map.set(n.folder, (map.get(n.folder) || 0) + 1);
         }
-        if (n.isTrash) return false;
-        return selectedFolder === 'all' ? m : m && n.folder === selectedFolder;
-    }).sort((a, b) => {
-        if (a.isPinned && !b.isPinned) return -1;
-        if (!a.isPinned && b.isPinned) return 1;
-        return b.date - a.date;
-    });
-
-    // markdownStyles has been made dynamic (dynamicMarkdownStyles)
+        return map;
+    }, [notes]);
+    const ink = isDark ? '#cbd5e1' : '#334155';
+    const tool = (label: string, icon: React.ReactNode, action: () => void) => (
+        <TouchableOpacity onPress={() => { setToolsOpen(false); action(); }}
+            className="flex-row items-center px-3 py-3 gap-2 w-1/2">
+            {icon}
+            <Text className={cn('flex-1 text-sm', textColorClass)}>{label}</Text>
+        </TouchableOpacity>
+    );
 
     return (
         <SafeAreaView className="flex-1 bg-[#020617]">
             <StatusBar style="light" />
-
-            <View className="px-6 pt-6">
-                {/* Title row */}
-                <View className="flex-row justify-between items-center mb-4">
-                    <View className="flex-1">
-                        <Text className="text-white/40 text-[10px] font-bold uppercase tracking-[4px] mb-1">{t('study_journal')}</Text>
-                        <Text className="text-4xl font-bold text-white" style={{ fontFamily: 'Lexend_700Bold' }}>{t('my_journal')}</Text>
-                    </View>
-                    <View className="flex-row items-center gap-3">
-                        <TouchableOpacity onPress={() => { setChangePinOldInput(""); setChangePinNewInput(""); setIsChangePinModalVisible(true); }} className="w-12 h-12 rounded-full bg-white/5 border border-white/10 items-center justify-center">
-                            <Lock size={18} color={pinCode ? "#f59e0b" : "#8b949e"} />
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={() => setSearch(prev => { if (prev === '__SEARCH__') return ''; return '__SEARCH__'; })} className="w-12 h-12 rounded-full bg-white/5 border border-white/10 items-center justify-center">
-                            <Search size={20} color="#8b949e" />
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={addNote} className="w-14 h-14 rounded-[22px] bg-primary items-center justify-center shadow-2xl shadow-primary/40 border border-white/20">
-                            <Plus size={28} color="white" />
-                        </TouchableOpacity>
-                    </View>
+            <View className="px-4 pt-1">
+                <View className="flex-row items-center mb-2">
+                    {searchOpen ? (
+                        <View className="flex-row flex-1 items-center bg-slate-900 rounded-2xl pl-3">
+                            <Search size={18} color="#94a3b8" />
+                            <TextInput autoFocus className="flex-1 px-3 text-base text-white h-11"
+                                placeholder={t('search_note_placeholder')} placeholderTextColor="#94a3b8"
+                                value={search} onChangeText={setSearch} />
+                            <TouchableOpacity accessibilityLabel={t('cancel')} onPress={() => { setSearchOpen(false); setSearch(''); }}
+                                className="w-11 h-11 items-center justify-center"><X size={20} color="#cbd5e1" /></TouchableOpacity>
+                        </View>
+                    ) : (
+                        <>
+                            <Text className="flex-1 text-white text-2xl font-bold" numberOfLines={1}>{t('notes')}</Text>
+                            <TouchableOpacity accessibilityLabel={t('note_stats')} onPress={() => setStatsOpen(v => !v)} className="w-11 h-11 items-center justify-center">
+                                <ChartNoAxesColumn size={20} color={statsOpen ? '#60a5fa' : '#94a3b8'} />
+                            </TouchableOpacity>
+                            <TouchableOpacity accessibilityLabel="PIN" onPress={() => { setChangePinOldInput(''); setChangePinNewInput(''); setIsChangePinModalVisible(true); }} className="w-11 h-11 items-center justify-center">
+                                <Lock size={18} color={pinCode ? '#f59e0b' : '#94a3b8'} />
+                            </TouchableOpacity>
+                            <TouchableOpacity accessibilityLabel={t('search_note_placeholder')} onPress={() => { setSearchOpen(true); setStatsOpen(false); }} className="w-11 h-11 items-center justify-center">
+                                <Search size={20} color="#cbd5e1" />
+                            </TouchableOpacity>
+                            <TouchableOpacity accessibilityLabel={t('create_note')} onPress={addNote} className="ml-1 w-11 h-11 rounded-2xl bg-primary items-center justify-center">
+                                <Plus size={24} color="white" />
+                            </TouchableOpacity>
+                        </>
+                    )}
                 </View>
-
-                {/* Collapsible search bar */}
-                {search === '__SEARCH__' || (search !== '__SEARCH__' && search.length > 0) ? (
-                    <View className="flex-row items-center bg-white/5 border border-white/10 rounded-[28px] px-6 h-14 mb-4">
-                        <Search size={18} color="#475569" />
-                        <TextInput
-                            placeholder={t('search_note_placeholder')}
-                            placeholderTextColor="#475569"
-                            className="flex-1 ml-4 text-white text-base"
-                            value={search === '__SEARCH__' ? '' : search}
-                            onChangeText={v => setSearch(v || '__SEARCH__')}
-                            autoFocus
-                        />
-                        <TouchableOpacity onPress={() => setSearch('')}><X size={18} color="#475569" /></TouchableOpacity>
-                    </View>
-                ) : null}
-
                 {/* Stats row — compact inline */}
-                {(() => {
+                {statsOpen && !editingNote && (() => {
                     const activeNotes = notes.filter(n => !n.isTrash);
                     if (activeNotes.length === 0) return null;
-                    const totalWords = activeNotes.reduce((acc, n) => acc + (n.content ? n.content.trim().split(/\s+/).filter(Boolean).length : 0), 0);
+                    const totalWords = activeNotes.filter(n => !n.isLocked).reduce((acc, n) => acc + (n.content ? n.content.trim().split(/\s+/).filter(Boolean).length : 0), 0);
                     const pinnedCount = activeNotes.filter(n => n.isPinned).length;
                     const lockedCount = activeNotes.filter(n => n.isLocked).length;
                     const thisWeek = activeNotes.filter(n => Date.now() - n.date < 7 * 24 * 60 * 60 * 1000).length;
@@ -1531,97 +1577,31 @@ export default function Notes() {
                     );
                 })()}
 
-                {/* Folder filter — Row 1: fixed actions */}
-                <View className="flex-row items-center mb-3 gap-2">
-                    {/* "Toutes" pill */}
-                    <TouchableOpacity
-                        onPress={() => setSelectedFolder("all")}
-                        className={cn(
-                            "flex-1 py-3 rounded-2xl border items-center justify-center",
-                            selectedFolder === "all" ? "bg-primary border-primary" : "bg-white/5 border-white/10"
-                        )}
-                    >
-                        <Text className={cn("font-bold text-sm", selectedFolder === "all" ? "text-white" : "text-slate-400")}>
-                            {t('all_notes')}
-                            {selectedFolder === "all" && (
-                                <Text className="text-white/60"> • {notes.filter(n => !n.isTrash).length}</Text>
-                            )}
-                        </Text>
-                    </TouchableOpacity>
-
-                    {/* Add folder */}
-                    <TouchableOpacity
-                        onPress={() => { setEditingFolderName(null); setNewFolderName(""); setShowFolderModal(true); }}
-                        className="w-12 h-12 rounded-2xl bg-white/5 border border-dashed border-white/25 items-center justify-center"
-                    >
-                        <Plus size={20} color="#64748b" />
-                    </TouchableOpacity>
-
-                    {/* Trash */}
-                    <TouchableOpacity
-                        onPress={() => setSelectedFolder("trash")}
-                        className={cn(
-                            "w-12 h-12 rounded-2xl border items-center justify-center",
-                            selectedFolder === "trash" ? "bg-red-500/20 border-red-500/60" : "bg-white/5 border-white/10"
-                        )}
-                    >
-                        <Trash2 size={18} color={selectedFolder === "trash" ? "#ef4444" : "#475569"} />
-                        {notes.filter(n => n.isTrash).length > 0 && selectedFolder !== "trash" && (
-                            <View className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 rounded-full items-center justify-center">
-                                <Text style={{ fontSize: 9, color: 'white', fontWeight: 'bold' }}>
-                                    {notes.filter(n => n.isTrash).length}
+                <View className="flex-row items-center mb-3">
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-1" keyboardShouldPersistTaps="handled">
+                        {['all', ...folders].map(f => (
+                            <TouchableOpacity key={f} onPress={() => setSelectedFolder(f)}
+                                onLongPress={f === 'all' ? undefined : () => setFolderActionSheet(f)}
+                                className={cn('mr-2 px-3 h-10 rounded-xl justify-center', selectedFolder === f ? 'bg-primary/20' : 'bg-slate-900')}>
+                                <Text className={cn('text-xs font-bold', selectedFolder === f ? 'text-blue-300' : 'text-slate-300')}>
+                                    {f === 'all' ? t('all_notes') : f} · {counts.get(f) || 0}
                                 </Text>
-                            </View>
-                        )}
+                            </TouchableOpacity>
+                        ))}
+                    </ScrollView>
+                    <TouchableOpacity accessibilityLabel={t('new_folder_title')} onPress={() => { setEditingFolderName(null); setNewFolderName(''); setShowFolderModal(true); }} className="w-11 h-11 items-center justify-center">
+                        <FolderPlus size={19} color="#94a3b8" />
+                    </TouchableOpacity>
+                    <TouchableOpacity accessibilityLabel={t('note_trash')} onPress={() => setSelectedFolder(selectedFolder === 'trash' ? 'all' : 'trash')}
+                        className={cn('h-11 px-2 rounded-xl flex-row items-center gap-1', selectedFolder === 'trash' && 'bg-red-500/20')}>
+                        <Trash2 size={18} color={selectedFolder === 'trash' ? '#f87171' : '#94a3b8'} />
+                        <Text className="text-xs text-slate-400">{counts.get('trash') || 0}</Text>
                     </TouchableOpacity>
                 </View>
-
-                {/* Folder filter — Row 2: category chips (scrollable) */}
-                {folders.length > 0 && (
-                    <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        className="mb-5"
-                        contentContainerStyle={{ paddingRight: 8 }}
-                    >
-                        {folders.map(f => {
-                            const count = notes.filter(n => !n.isTrash && n.folder === f).length;
-                            const isActive = selectedFolder === f;
-                            return (
-                                <TouchableOpacity
-                                    key={f}
-                                    onPress={() => setSelectedFolder(f)}
-                                    onLongPress={() => setFolderActionSheet(f)}
-                                    className={cn(
-                                        "flex-row items-center px-4 py-2.5 rounded-2xl mr-2 border",
-                                        isActive ? "bg-primary/15 border-primary/50" : "bg-white/5 border-white/10"
-                                    )}
-                                >
-                                    <View
-                                        className="w-2 h-2 rounded-full mr-2"
-                                        style={{ backgroundColor: isActive ? '#3b82f6' : '#334155' }}
-                                    />
-                                    <Text className={cn("font-bold text-sm mr-2", isActive ? "text-primary" : "text-slate-400")}>
-                                        {f}
-                                    </Text>
-                                    <View className={cn(
-                                        "px-2 py-0.5 rounded-full",
-                                        isActive ? "bg-primary/25" : "bg-white/8"
-                                    )}>
-                                        <Text style={{ fontSize: 10, fontWeight: 'bold', color: isActive ? '#60a5fa' : '#475569' }}>
-                                            {count}
-                                        </Text>
-                                    </View>
-                                </TouchableOpacity>
-                            );
-                        })}
-                    </ScrollView>
-                )}
-                {folders.length === 0 && <View className="mb-5" />}
             </View>
 
             {/* Multi-select action bar */}
-            {isMultiSelectActive && selectedNoteIds.length > 0 && (
+            {isMultiSelectActive && (
                 <View className="mx-4 mb-3 px-4 py-3 bg-blue-500/10 border border-blue-500/30 rounded-3xl flex-row items-center justify-between">
                     <TouchableOpacity onPress={() => { setIsMultiSelectActive(false); setSelectedNoteIds([]); }} className="flex-row items-center">
                         <X size={16} color="#60a5fa" />
@@ -1644,7 +1624,7 @@ export default function Notes() {
             )}
 
             {/* Empty Trash button & Select multiple trigger */}
-            {selectedFolder === 'trash' && !isMultiSelectActive && notes.filter(n => n.isTrash).length > 0 && (
+            {selectedFolder === 'trash' && !isMultiSelectActive && (counts.get('trash') || 0) > 0 && (
                 <View className="mx-4 mb-3 flex-row gap-3">
                     <TouchableOpacity 
                         onPress={() => {
@@ -1684,76 +1664,94 @@ export default function Notes() {
                         )}
                     />
                 ) : (
-                    <View className="flex-1 items-center justify-center py-32 opacity-20"><StickyNote size={80} color="#94a3b8" /><Text className="text-white font-bold text-xl mt-6">{t('no_notes_found')}</Text></View>
+                    <View className="flex-1 items-center justify-center py-8 opacity-60"><StickyNote size={80} color="#94a3b8" /><Text className="text-white font-bold text-xl mt-6">{t('no_notes_found')}</Text></View>
                 )}
             </View>
 
             <Modal visible={!!editingNote} animationType="slide" statusBarTranslucent onRequestClose={closeNote}>
                 <View style={{ backgroundColor: editingNote?.bgStyle?.color || '#0d1117' }} className="flex-1">
                     <SafeAreaView edges={['top']} className={cn("border-b", isDark ? "bg-[#0d1117] border-white/5" : "bg-[#f8fafc] border-black/5")} style={{ backgroundColor: editingNote?.bgStyle?.color || '#0d1117' }}>
-                        <View className="flex-row justify-between items-center px-6 py-4">
-                            <View className="flex-row items-center gap-2">
-                                <TouchableOpacity onPress={closeNote} className={cn("w-12 h-12 rounded-full items-center justify-center border", isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10")}><X size={24} color={isDark ? "#94a3b8" : "#475569"} /></TouchableOpacity>
-                                {!isPreviewMode && (
-                                    <>
-                                        <TouchableOpacity 
-                                            onPress={() => updateCurrentNoteState({ isPinned: !editingNote?.isPinned })} 
-                                            className={cn("w-12 h-12 rounded-full items-center justify-center border", editingNote?.isPinned ? "bg-blue-500/20 border-blue-500/40" : (isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10"))}
-                                        >
-                                            <Pin size={20} color={editingNote?.isPinned ? "#60a5fa" : (isDark ? "#8b949e" : "#475569")} fill={editingNote?.isPinned ? "#60a5fa" : "transparent"} />
-                                        </TouchableOpacity>
-                                        <TouchableOpacity 
-                                            onPress={handleToggleLock} 
-                                            className={cn("w-12 h-12 rounded-full items-center justify-center border", editingNote?.isLocked ? "bg-amber-500/20 border-amber-500/40" : (isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10"))}
-                                        >
-                                            {editingNote?.isLocked ? <Lock size={20} color="#f59e0b" /> : <Unlock size={20} color={isDark ? "#8b949e" : "#475569"} />}
-                                        </TouchableOpacity>
-                                    </>
-                                )}
+                        <View className="flex-row items-center px-2 py-1">
+                            <TouchableOpacity accessibilityLabel={t('notes')} onPress={closeNote} className="w-11 h-11 items-center justify-center">
+                                <ArrowLeft size={22} color={ink} />
+                            </TouchableOpacity>
+                            <View className="flex-1 flex-row items-center gap-1">
+                                {editingNote?.isLocked && <Lock size={14} color="#f59e0b" />}
+                                {editingNote?.isPinned && <Pin size={14} color="#60a5fa" />}
                             </View>
-                            <View className="flex-row items-center gap-2">
-                                <TouchableOpacity
-                                    onPress={() => editingNote && setShowReadSheet(true)}
-                                    className={cn("w-12 h-12 rounded-full items-center justify-center border", isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10")}
-                                >
-                                    <Volume2 size={20} color={isDark ? "#8b949e" : "#475569"} />
-                                </TouchableOpacity>
-                                {isPreviewMode && (
-                                    <>
-                                        <TouchableOpacity onPress={handlePrintNote} className={cn("w-12 h-12 rounded-full items-center justify-center border mr-2", isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10")}>
-                                            <Printer size={20} color={isDark ? "#8b949e" : "#475569"} />
-                                        </TouchableOpacity>
-                                        <TouchableOpacity onPress={handleShareNoteImage} className={cn("w-12 h-12 rounded-full items-center justify-center border", isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10")}>
-                                            <Share2 size={20} color={isDark ? "#8b949e" : "#475569"} />
-                                        </TouchableOpacity>
-                                    </>
-                                )}
-                                {!isPreviewMode && (
-                                    <>
-                                        <TouchableOpacity 
-                                            onPress={() => setShowAttachments(!showAttachments)} 
-                                            className={cn("w-12 h-12 rounded-full items-center justify-center border", showAttachments ? "bg-primary/20 border-primary/40" : (isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10"))}
-                                        >
-                                            <Paperclip size={20} color={showAttachments ? "#60a5fa" : (isDark ? "#8b949e" : "#475569")} />
-                                        </TouchableOpacity>
-                                    </>
-                                )}
-                                <TouchableOpacity onPress={() => setShowColorPicker(!showColorPicker)} className={cn("w-12 h-12 rounded-full items-center justify-center border", showColorPicker ? "bg-primary/20 border-primary/40" : (isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10"))}>
-                                    <Palette size={20} color={showColorPicker ? "#60a5fa" : (isDark ? "#8b949e" : "#475569")} />
-                                </TouchableOpacity>
-                                <TouchableOpacity
-                                    onPress={async () => { if (!isPreviewMode) await handleSaveNote(); setIsPreviewMode(!isPreviewMode); }}
-                                    className={cn("px-6 py-3 rounded-3xl border-2", isPreviewMode ? (isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10") : "bg-primary/20 border-primary")}
-                                >
-                                    <Text className={cn("text-xs font-bold", isPreviewMode ? (isDark ? "text-white" : "text-slate-800") : "text-primary")}>{isPreviewMode ? t('edit').toUpperCase() : t('finish').toUpperCase()}</Text>
-                                </TouchableOpacity>
-                            </View>
+                            {!focusMode && (
+                                <>
+                                    <TouchableOpacity accessibilityLabel={t('tts_read_title')} onPress={() => { Keyboard.dismiss(); setToolsOpen(false); setShowReadSheet(true); }}
+                                        className="w-11 h-11 items-center justify-center">
+                                        <Volume2 size={20} color={ink} />
+                                    </TouchableOpacity>
+                                    <TouchableOpacity accessibilityLabel={t('note_tools')} accessibilityState={{ expanded: toolsOpen }}
+                                        onPress={() => {
+                                            Keyboard.dismiss();
+                                            setShowColorPicker(false);
+                                            setShowHighlighter(false);
+                                            setToolsOpen(!toolsOpen);
+                                        }} className="w-11 h-11 items-center justify-center">
+                                        {toolsOpen ? <X size={21} color={ink} /> : <Ellipsis size={22} color={ink} />}
+                                    </TouchableOpacity>
+                                </>
+                            )}
+                            <TouchableOpacity accessibilityLabel={t('note_focus')} accessibilityState={{ selected: focusMode }}
+                                onPress={() => {
+                                    setToolsOpen(false);
+                                    setShowHighlighter(false);
+                                    setShowColorPicker(false);
+                                    setShowAttachments(false);
+                                    setLaserMode('off');
+                                    setIsLaserToolbarExpanded(false);
+                                    setFocusMode(!focusMode);
+                                }} className="w-11 h-11 items-center justify-center">
+                                {focusMode ? <Minimize2 size={19} color={ink} /> : <Maximize2 size={19} color={ink} />}
+                            </TouchableOpacity>
+                            <TouchableOpacity className="ml-1 px-3 py-2.5 bg-primary rounded-xl" onPress={async () => {
+                                Keyboard.dismiss();
+                                if (!isPreviewMode && !(await saveEditor())) return;
+                                setToolsOpen(false);
+                                setShowColorPicker(false);
+                                setShowHighlighter(false);
+                                setLaserMode('off');
+                                setIsLaserToolbarExpanded(false);
+                                setIsPreviewMode(!isPreviewMode);
+                            }}>
+                                <Text className="text-white font-bold text-sm">{isPreviewMode ? t('edit') : t('finish')}</Text>
+                            </TouchableOpacity>
                         </View>
+                        {toolsOpen && (
+                            <View className="flex-row flex-wrap px-2 pb-2">
+                                {tool(t('note_appearance'), <Palette size={18} color={ink} />, () => setShowColorPicker(true))}
+                                {tool(t('folder'), <Folder size={18} color={ink} />, () => setShowFolderModal(true))}
+                                {isPreviewMode ? (
+                                    <>
+                                        {tool(t('note_print'), <Printer size={18} color={ink} />, handlePrintNote)}
+                                        {tool(t('note_share'), <Share2 size={18} color={ink} />, () => requestAnimationFrame(handleShareNoteImage))}
+                                        {tool(t('note_pointer'), <Pointer size={18} color={ink} />, () => setIsLaserToolbarExpanded(true))}
+                                    </>
+                                ) : (
+                                    <>
+                                        {tool(t(editingNote?.isPinned ? 'note_unpin' : 'note_pin'), <Pin size={18} color={ink} />, () => updateCurrentNoteState({ isPinned: !editingNote?.isPinned }))}
+                                        {tool(t(editingNote?.isLocked ? 'note_unlock' : 'note_lock'), <Lock size={18} color={ink} />, handleToggleLock)}
+                                        {tool(t('note_files'), <Paperclip size={18} color={ink} />, () => {
+                                            setShowAttachments(!showAttachments);
+                                            scrollViewRef.current?.scrollTo({ y: 0 });
+                                        })}
+                                    </>
+                                )}
+                            </View>
+                        )}
                     </SafeAreaView>
                     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : (isKeyboardVisible ? 'padding' : undefined)} keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : (isKeyboardVisible ? 50 : 0)} className="flex-1">
                         {showColorPicker && (
-                            <View className={cn("px-6 py-5 border-b", isDark ? "bg-[#161b22] border-white/5" : "bg-[#f1f5f9] border-black/5")}>
-                                <Text className={cn("text-[10px] font-bold uppercase tracking-wider mb-2", isDark ? "text-white/40" : "text-slate-500")}>Couleur de la Fiche (Dashboard)</Text>
+                            <ScrollView style={{ maxHeight: '46%' }} keyboardShouldPersistTaps="handled" className={cn("px-4 pt-2 border-b", isDark ? "bg-[#161b22] border-white/5" : "bg-[#f1f5f9] border-black/5")}>
+                                <TouchableOpacity className="flex-row items-center justify-between py-2" onPress={() => setShowColorPicker(false)}>
+                                    <Text className={textColorClass}>{t('note_appearance')}</Text>
+                                    <X size={18} color={ink} />
+                                </TouchableOpacity>
+                                <Text className={cn('text-xs mb-2', textColorClass)}>Couleur de la fiche</Text>
                                 <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-row py-1 mb-4" keyboardShouldPersistTaps="always">
                                     {NOTE_COLORS.map(c => (
                                         <TouchableOpacity 
@@ -1783,7 +1781,7 @@ export default function Notes() {
                                 </ScrollView>
 
                                 <Text className={cn("text-[10px] font-bold uppercase tracking-wider mb-2", isDark ? "text-white/40" : "text-slate-500")}>Motif de Page</Text>
-                                <View className="flex-row gap-3 py-1">
+                                <View className="flex-row flex-wrap gap-2 py-1">
                                     {PAPER_PATTERNS.map(p => {
                                         const isActive = (editingNote?.bgStyle?.pattern || 'blank') === p.id;
                                         return (
@@ -1846,7 +1844,7 @@ export default function Notes() {
                                     })}
                                 </ScrollView>
 
-                            </View>
+                            </ScrollView>
                         )}
                         {showHighlighter && !isPreviewMode && (
                             <View className="px-6 py-4 bg-white/5 border-b border-white/5">
@@ -1857,9 +1855,9 @@ export default function Notes() {
                             </View>
                         )}
                         <ViewShot ref={noteViewShotRef} style={{ flex: 1, backgroundColor: editingNote?.bgStyle?.color || '#0d1117' }} options={{ format: "jpg", quality: 0.95 }}>
-                            <ScrollView ref={scrollViewRef} className="flex-1 px-6 pt-2" keyboardShouldPersistTaps="always" contentContainerStyle={{ flexGrow: 1 }} scrollEnabled={laserMode === 'off'}>
+                            <ScrollView ref={scrollViewRef} className="flex-1 px-4 pt-1" keyboardShouldPersistTaps="always" contentContainerStyle={{ flexGrow: 1 }} scrollEnabled={laserMode === 'off'}>
                                 {editingNote && (
-                                    <View className="relative flex-1" style={{ minHeight: '100%' }}>
+                                    <View className="relative" style={{ flexGrow: 1, minHeight: '100%' }}>
                                         <PaperBackground pattern={editingNote.bgStyle?.pattern || 'blank'} color={editingNote.bgStyle?.color || '#0d1117'} />
                                         
                                         {(() => {
@@ -1871,23 +1869,25 @@ export default function Notes() {
                                             );
                                             return (
                                                 <>
-                                                    <View className="mb-6 z-10" style={{ alignItems: 'flex-start' }}>
-                                                        <Text className={cn("text-[10px] font-bold uppercase tracking-widest mb-1", isDark ? "text-white/30" : "text-slate-400")} style={{ textAlign: 'left' }}>
-                                                            {new Date(editingNote.date).toLocaleDateString("fr-FR", { day: 'numeric', month: 'long', year: 'numeric' })}
-                                                        </Text>
-                                                        <View className="w-full gap-2.5" style={{ alignItems: 'flex-start' }}>
+                                                    <View className="mb-2 z-10" style={{ alignItems: 'flex-start' }}>
+                                                        <View className="w-full">
                                                             <TextInput 
                                                                 placeholder={t('note_title_placeholder')} 
                                                                 placeholderTextColor={placeholderColor} 
-                                                                className={cn("text-3xl font-bold w-full", textColorClass)} 
-                                                                multiline 
+                                                                className={cn("text-2xl font-bold w-full", textColorClass)}
+                                                                multiline
+                                                                scrollEnabled={false}
                                                                 editable={!isPreviewMode}
                                                                 style={{ fontFamily: 'Lexend_700Bold', textAlign: 'left' }} 
                                                                 value={editingNote.title} 
                                                                 onChangeText={t => updateCurrentNoteState({ title: t })} 
                                                             />
-                                                            <View className="flex-row gap-3 flex-wrap items-center">
-                                                                <TouchableOpacity onPress={() => setShowFolderModal(true)} className={cn("border px-4 py-2.5 rounded-2xl flex-row items-center", isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/5")}>
+                                                            {!focusMode && !isKeyboardVisible && (
+                                                            <View className="flex-row gap-2 flex-wrap items-center">
+                                                                <Text className={cn('text-xs', isDark ? 'text-slate-400' : 'text-slate-600')}>
+                                                                    {new Date(editingNote.date).toLocaleDateString()}
+                                                                </Text>
+                                                                <TouchableOpacity onPress={() => setShowFolderModal(true)} className={cn("px-2 py-1.5 rounded-xl flex-row items-center", isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/5")}>
                                                                     <Folder size={14} color="#3b82f6" className="mr-2" />
                                                                     <Text className={cn("text-xs font-bold", isDark ? "text-white/60" : "text-slate-600")}>
                                                                         {editingNote.folder || t('category')}
@@ -1897,7 +1897,7 @@ export default function Notes() {
                                                                 {isPreviewMode && hasAttachments && (
                                                                     <TouchableOpacity 
                                                                         onPress={() => setShowViewModeAttachments(prev => !prev)} 
-                                                                        className={cn("border px-4 py-2.5 rounded-2xl flex-row items-center", isDark ? "bg-[#f59e0b]/10 border-[#f59e0b]/30" : "bg-[#f59e0b]/5 border-[#f59e0b]/10")}
+                                                                        className={cn("px-2 py-1.5 rounded-xl flex-row items-center", isDark ? "bg-[#f59e0b]/10 border-[#f59e0b]/30" : "bg-[#f59e0b]/5 border-[#f59e0b]/10")}
                                                                     >
                                                                         <Paperclip size={14} color="#d97706" className="mr-2" />
                                                                         <Text className={cn("text-xs font-bold text-[#d97706]", isDark ? "text-[#fbbf24]" : "text-[#b45309]")}>
@@ -1906,11 +1906,12 @@ export default function Notes() {
                                                                     </TouchableOpacity>
                                                                 )}
                                                             </View>
+                                                            )}
                                                         </View>
                                                     </View>
 
                                                     {/* Attachments Display in View/Preview Mode */}
-                                                    {isPreviewMode && hasAttachments && showViewModeAttachments && (
+                                                    {isPreviewMode && !focusMode && hasAttachments && showViewModeAttachments && (
                                                         <View className={cn("mb-6 rounded-[32px] p-6 border z-10 w-full", isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10")}>
                                                             <Text className={cn("font-bold text-xs uppercase tracking-widest mb-4", isDark ? "text-white/40" : "text-slate-500")}>Pièces Jointes</Text>
                                                             
@@ -1951,7 +1952,7 @@ export default function Notes() {
 
                                                     {/* Attachments Editing/Display in Edit Mode */}
                                                     {!isPreviewMode && showAttachments && (
-                                                        <View className={cn("mb-10 rounded-[40px] p-8 border z-10", isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10")}>
+                                                        <View className={cn("mb-3 rounded-2xl p-3 border z-10", isDark ? "bg-white/5 border-white/10" : "bg-black/5 border-black/10")}>
                                                             <View className="flex-row justify-between items-center mb-8">
                                                                 <Text className={cn("font-bold text-xs uppercase tracking-widest", isDark ? "text-white/40" : "text-slate-500")}>Pièces Jointes</Text>
                                                                 <View className="flex-row gap-3">
@@ -1983,7 +1984,7 @@ export default function Notes() {
                                             <View className="pb-32 z-10 w-full" style={{ alignSelf: 'stretch' }}>{renderNoteContent(editingNote.content)}</View>
                                         ) : (
                                             <>
-                                                <TextInput ref={textInputRef} multiline textAlignVertical="top" placeholder={t('note_content_placeholder')} placeholderTextColor={placeholderColor} className={cn("leading-8 min-h-[400px] mb-32 z-10", textColorClass)} style={{ fontFamily: editingNote.textStyle?.fontFamily || 'Lexend_400Regular', fontSize: editingNote.textStyle?.fontSize || 20, textAlign: editingNote.textStyle?.textAlign || 'left' }} value={editingNote.content || ""} onChangeText={t => { updateCurrentNoteState({ content: t }); pushHistoryState(t, false); }} onSelectionChange={e => setSelection(e.nativeEvent.selection)} />
+                                                <TextInput ref={textInputRef} multiline scrollEnabled={false} textAlignVertical="top" placeholder={t('note_content_placeholder')} placeholderTextColor={placeholderColor} className={cn("leading-8 min-h-[260px] mb-16 z-10", textColorClass)} style={{ fontFamily: editingNote.textStyle?.fontFamily || 'Lexend_400Regular', fontSize: editingNote.textStyle?.fontSize || 20, textAlign: editingNote.textStyle?.textAlign || 'left' }} value={editingNote.content || ""} onChangeText={t => { updateCurrentNoteState({ content: t }); pushHistoryState(t, false); }} onSelectionChange={e => setSelection(e.nativeEvent.selection)} />
                                             </>
                                         )}
                                     </View>
@@ -1993,20 +1994,10 @@ export default function Notes() {
                                 <LaserPointerOverlay type={laserMode} />
                             )}
                         </ViewShot>
-                        {!isPreviewMode && editingNote && (
-                            <View className={cn("px-4 py-2 flex-row justify-between items-center border-t border-white/5", isDark ? "bg-[#161b22]" : "bg-[#f1f5f9]")}>
-                                <Text className={cn("text-[10px] font-bold", isDark ? "text-white/60" : "text-slate-500")}>
-                                    {editingNote.content ? editingNote.content.trim().split(/\s+/).filter(Boolean).length : 0} {t('words' as any) || 'mots'}  •  {editingNote.content ? editingNote.content.length : 0} {t('chars' as any) || 'caractères'}
-                                </Text>
-                                <Text className={cn("text-[10px] font-bold uppercase tracking-widest", isDark ? "text-white/60" : "text-slate-500")}>
-                                    Lecture ~{Math.max(1, Math.ceil((editingNote.content ? editingNote.content.length : 0) / 1000))} min
-                                </Text>
-                            </View>
-                        )}
-                        {!isPreviewMode && editingNote && (
-                            <SafeAreaView edges={['bottom']} className={cn("border-t pt-3 px-4 pb-4", isDark ? "bg-[#161b22] border-white/10" : "bg-[#f8fafc] border-black/10")}>
+                        {!isPreviewMode && editingNote && !focusMode && (
+                            <SafeAreaView edges={isKeyboardVisible ? [] : ['bottom']} className={cn("border-t py-1 px-2", isDark ? "bg-[#161b22] border-white/10" : "bg-[#f8fafc] border-black/10")}>
                                 <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex-row" keyboardShouldPersistTaps="always">
-                                    <TouchableOpacity onPress={undo} disabled={historyState.index <= 0} className={cn("w-11 h-11 bg-white/5 rounded-xl items-center justify-center", historyState.index <= 0 ? "opacity-30" : "")}><Undo2 size={18} color="#8b949e" /></TouchableOpacity>
+                                    <TouchableOpacity onPress={undo} disabled={historyState.index <= 0 && historyState.stack[0] === editingNote.content} className={cn("w-11 h-11 bg-white/5 rounded-xl items-center justify-center", historyState.index <= 0 && historyState.stack[0] === editingNote.content ? "opacity-30" : "")}><Undo2 size={18} color="#8b949e" /></TouchableOpacity>
                                     <TouchableOpacity onPress={redo} disabled={historyState.index >= historyState.stack.length - 1} className={cn("w-11 h-11 bg-white/5 rounded-xl items-center justify-center mx-2", historyState.index >= historyState.stack.length - 1 ? "opacity-30" : "")}><Redo2 size={18} color="#8b949e" /></TouchableOpacity>
                                     <View className="w-[1px] h-8 bg-white/10 mr-2.5 self-center" />
                                     
@@ -2028,22 +2019,19 @@ export default function Notes() {
                                     <TouchableOpacity onPress={() => { setRecordMode('inline'); setShowVoiceModal(true); }} className="w-11 h-11 bg-white/5 rounded-xl items-center justify-center"><Mic size={18} color="#8b949e" /></TouchableOpacity>
                                     
                                     <View className="w-[1px] h-8 bg-white/10 mx-2.5 self-center" />
-                                    <TouchableOpacity onPress={() => setShowHighlighter(!showHighlighter)} className={cn("w-11 h-11 rounded-xl items-center justify-center", showHighlighter ? "bg-primary/20" : "bg-white/5")}><Highlighter size={18} color={showHighlighter ? "#60a5fa" : "#8b949e"} /></TouchableOpacity>
+                                    <TouchableOpacity onPress={() => { setShowColorPicker(false); setToolsOpen(false); setShowHighlighter(!showHighlighter); }} className={cn("w-11 h-11 rounded-xl items-center justify-center", showHighlighter ? "bg-primary/20" : "bg-white/5")}><Highlighter size={18} color={showHighlighter ? "#60a5fa" : "#8b949e"} /></TouchableOpacity>
+                                    {!isKeyboardVisible && (
+                                        <Text className={cn('text-xs self-center mx-3', textColorClass)}>
+                                            {editingNote.content?.length || 0} · {Math.max(1, Math.ceil((editingNote.content?.length || 0) / 1000))} min
+                                        </Text>
+                                    )}
                                 </ScrollView>
                             </SafeAreaView>
                         )}
-                        {isPreviewMode && editingNote && (
+                        {isPreviewMode && editingNote && !focusMode && (
                             <>
-                                {!isLaserToolbarExpanded ? (
-                                    <TouchableOpacity 
-                                        onPress={() => setIsLaserToolbarExpanded(true)} 
-                                        className="absolute right-4 bottom-28 bg-[#1c2128]/95 w-12 h-12 rounded-full items-center justify-center shadow-2xl border border-white/15"
-                                        style={{ zIndex: 1010 }}
-                                    >
-                                        <Pointer size={20} color="#ef4444" />
-                                    </TouchableOpacity>
-                                ) : (
-                                    <SafeAreaView edges={['bottom']} style={{ zIndex: 1010 }} className="absolute bottom-28 self-center bg-[#1c2128]/95 px-4 py-3 rounded-full border border-white/15 flex-row gap-4 items-center shadow-2xl">
+                                {isLaserToolbarExpanded && (
+                                    <SafeAreaView edges={['bottom']} style={{ zIndex: 1010 }} className="absolute bottom-5 self-center bg-[#1c2128]/95 px-4 py-3 rounded-full border border-white/15 flex-row gap-4 items-center shadow-2xl">
                                         <TouchableOpacity 
                                             onPress={() => { 
                                                 setLaserMode('off'); 
@@ -2077,7 +2065,7 @@ export default function Notes() {
                 title={editingNote?.title || t('untitled_note')}
                 lang={appTtsLang(globalSettings.language)}
                 defaultScopeId="note"
-                scopes={[
+                scopes={!showReadSheet ? [] : [
                     {
                         id: 'note',
                         label: t('tts_scope_note'),
@@ -2086,7 +2074,8 @@ export default function Notes() {
                     {
                         id: 'all_notes',
                         label: t('tts_scope_all_notes'),
-                        items: filteredNotes.map((n) => `${n.title || t('untitled_note')}. ${plainTextFromMarkdown(n.content || '')}`),
+                        items: filteredNotes.filter(canReadTogether)
+                            .map(n => `${n.title || t('untitled_note')}. ${plainTextFromMarkdown(n.content || '')}`),
                     },
                 ]}
             />
@@ -2148,7 +2137,7 @@ export default function Notes() {
                           <ScrollView className="max-h-[200px] mb-8">
                             <View className="flex-row flex-wrap gap-3">
                               <TouchableOpacity
-                                onPress={() => { if (editingNote) updateCurrentNoteState({ folder: undefined }); setShowFolderModal(false); }}
+                                onPress={() => { if (editingNote) updateCurrentNoteState({ folder: undefined }); else setSelectedFolder('all'); setShowFolderModal(false); }}
                                 className={cn("px-6 py-4 rounded-3xl border", !editingNote?.folder ? "bg-primary border-primary" : "bg-white/5 border-white/10")}
                               >
                                 <Text className={cn("font-bold text-sm", !editingNote?.folder ? "text-white" : "text-slate-400")}>Aucun</Text>
@@ -2156,7 +2145,7 @@ export default function Notes() {
                               {folders.map(f => (
                                 <View key={f} className="flex-row items-center">
                                   <TouchableOpacity
-                                    onPress={() => { if (editingNote) updateCurrentNoteState({ folder: f }); setShowFolderModal(false); }}
+                                    onPress={() => { if (editingNote) updateCurrentNoteState({ folder: f }); else setSelectedFolder(f); setShowFolderModal(false); }}
                                     className={cn("px-6 py-4 rounded-l-3xl border-y border-l", editingNote?.folder === f ? "bg-primary border-primary" : "bg-white/5 border-white/10")}
                                   >
                                     <Text className={cn("font-bold text-sm", editingNote?.folder === f ? "text-white" : "text-slate-400")}>{f}</Text>
@@ -2187,28 +2176,27 @@ export default function Notes() {
                             <TouchableOpacity
                               onPress={async () => {
                                 if (!newFolderName.trim()) { setShowFolderModal(false); setEditingFolderName(null); setNewFolderName(""); return; }
-                                if (editingFolderName) {
-                                  // Rename: replace old name with new name everywhere
-                                  const trimmed = newFolderName.trim();
-                                  const u = folders.map(x => x === editingFolderName ? trimmed : x);
-                                  setFolders(u);
-                                  await saveFolders(u);
-                                  // Update notes that had the old folder name
-                                  const updatedNotes = notes.map(n => n.folder === editingFolderName ? { ...n, folder: trimmed } : n);
-                                  setNotes(updatedNotes);
-                                  await Promise.all(updatedNotes.filter(n => n.folder === trimmed && notes.find(o => o.id === n.id)?.folder === editingFolderName).map(n => saveNote(n)));
-                                  if (selectedFolder === editingFolderName) setSelectedFolder(trimmed);
-                                  if (editingNote?.folder === editingFolderName) updateCurrentNoteState({ folder: trimmed });
-                                  setEditingFolderName(null);
-                                } else {
-                                  // Create new
-                                  const trimmed = newFolderName.trim();
-                                  const u = Array.from(new Set([...folders, trimmed]));
-                                  setFolders(u);
-                                  await saveFolders(u);
-                                  if (editingNote) updateCurrentNoteState({ folder: trimmed });
-                                  setShowFolderModal(false);
+                                const trimmed = newFolderName.trim();
+                                if (trimmed === 'all' || trimmed === 'trash' || folders.includes(trimmed)) {
+                                    Alert.alert(t('folder'), t('folder_exists_error'));
+                                    return;
                                 }
+                                if (editingFolderName) {
+                                    const u = folders.map(x => x === editingFolderName ? trimmed : x);
+                                    await saveFolders(u, { from: editingFolderName, to: trimmed });
+                                    setFolders(u);
+                                    setNotes(prev => prev.map(n => n.folder === editingFolderName ? { ...n, folder: trimmed } : n));
+                                    if (selectedFolder === editingFolderName) setSelectedFolder(trimmed);
+                                    if (editingNote?.folder === editingFolderName) updateCurrentNoteState({ folder: trimmed });
+                                    setEditingFolderName(null);
+                                } else {
+                                    const u = [...folders, trimmed];
+                                    await saveFolders(u);
+                                    setFolders(u);
+                                    if (editingNote) updateCurrentNoteState({ folder: trimmed });
+                                    else setSelectedFolder(trimmed);
+                                }
+                                setShowFolderModal(false);
                                 setNewFolderName("");
                               }}
                               className="w-16 bg-blue-600 rounded-3xl items-center justify-center"
@@ -2370,8 +2358,10 @@ export default function Notes() {
                                             type: 'error',
                                             onConfirm: async () => {
                                                 const u = folders.filter(x => x !== f);
+                                                await saveFolders(u, { from: f });
                                                 setFolders(u);
-                                                await saveFolders(u);
+                                                setNotes(prev => prev.map(n => n.folder === f ? { ...n, folder: undefined } : n));
+                                                if (editingNote?.folder === f) updateCurrentNoteState({ folder: undefined });
                                                 if (selectedFolder === f) setSelectedFolder("all");
                                             }
                                         });
@@ -2412,7 +2402,7 @@ export default function Notes() {
             />
 
             {/* Safe PIN Security Code Modal */}
-            <Modal visible={isPinCodeModalVisible} transparent animationType="fade">
+            <Modal visible={isPinCodeModalVisible} onRequestClose={cancelPin} transparent animationType="fade">
                 <View className="flex-1 bg-black/80 items-center justify-center p-6">
                     <View className="bg-[#1c2128] border border-white/10 w-full max-w-sm rounded-[40px] p-8 items-center shadow-2xl">
                         <View className="w-16 h-16 rounded-3xl bg-amber-500/10 items-center justify-center mb-6">
@@ -2428,12 +2418,12 @@ export default function Notes() {
                         </Text>
 
                         {/* PIN dots */}
-                        <View className="flex-row gap-3 mb-10 flex-wrap justify-center">
-                            {Array.from({ length: 4 }).map((_, i) => (
+                        <View className="flex-row gap-2 mb-5 flex-wrap justify-center">
+                            {Array.from({ length: Math.max(4, pinInput.length) }).map((_, i) => (
                                 <View 
                                     key={i} 
                                     className={cn(
-                                        "w-5 h-5 rounded-full border-2", 
+                                        "w-4 h-4 rounded-full border-2",
                                         pinInput.length > i 
                                             ? "bg-amber-500 border-amber-500" 
                                             : "border-slate-600 bg-transparent"
@@ -2449,7 +2439,7 @@ export default function Notes() {
                                     {row.map(num => (
                                         <TouchableOpacity 
                                             key={num} 
-                                            onPress={() => pinInput.length < 4 && setPinInput(prev => prev + num)}
+                                            onPress={() => pinInput.length < 8 && setPinInput(prev => prev + num)}
                                             className="flex-1 h-16 bg-white/5 rounded-2xl items-center justify-center active:bg-white/10"
                                         >
                                             <Text className="text-white text-xl font-bold">{num}</Text>
@@ -2459,13 +2449,13 @@ export default function Notes() {
                             ))}
                             <View className="flex-row justify-between gap-4">
                                 <TouchableOpacity 
-                                    onPress={() => { setIsPinCodeModalVisible(false); setLockedNoteToUnlock(null); setLockedNoteToDelete(null); }}
+                                    onPress={cancelPin}
                                     className="flex-1 h-16 rounded-2xl items-center justify-center"
                                 >
                                     <Text className="text-slate-500 font-bold text-sm">Annuler</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity 
-                                    onPress={() => pinInput.length < 4 && setPinInput(prev => prev + "0")}
+                                    onPress={() => pinInput.length < 8 && setPinInput(prev => prev + "0")}
                                     className="flex-1 h-16 bg-white/5 rounded-2xl items-center justify-center active:bg-white/10"
                                 >
                                     <Text className="text-white text-xl font-bold">0</Text>
@@ -2510,7 +2500,7 @@ export default function Notes() {
                                         placeholderTextColor="#475569"
                                         keyboardType="numeric"
                                         secureTextEntry
-                                        maxLength={4}
+                                        maxLength={8}
                                     />
                                 </View>
                             ) : null}
@@ -2525,7 +2515,7 @@ export default function Notes() {
                                     placeholderTextColor="#475569"
                                     keyboardType="numeric"
                                     secureTextEntry
-                                    maxLength={4}
+                                    maxLength={8}
                                 />
                             </View>
 
@@ -2542,12 +2532,17 @@ export default function Notes() {
                                             setAlertConfig({ visible: true, title: "Erreur", message: "L'ancien code PIN est incorrect.", type: 'error' });
                                             return;
                                         }
-                                        if (changePinNewInput.length < 4) {
+                                        if (!/^\d{4,8}$/.test(changePinNewInput)) {
                                             setAlertConfig({ visible: true, title: "Code trop court", message: "Le code PIN doit comporter au moins 4 chiffres.", type: 'error' });
                                             return;
                                         }
+                                        if (!(await changeNotePin(changePinOldInput, changePinNewInput).catch(() => false))) {
+                                            Alert.alert(t('notes'), t('note_pin_error'));
+                                            return;
+                                        }
                                         setPinCode(changePinNewInput);
-                                        await AsyncStorage.setItem('adventools_note_lock_pin', changePinNewInput);
+                                        setChangePinOldInput('');
+                                        setChangePinNewInput('');
                                         setIsChangePinModalVisible(false);
                                         setAlertConfig({ visible: true, title: "Code PIN modifié", message: "Le code PIN a été mis à jour avec succès.", type: 'success' });
                                     }} 

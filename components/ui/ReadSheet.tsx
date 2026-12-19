@@ -1,11 +1,12 @@
 import { Play, Volume2, X } from 'lucide-react-native';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, TouchableOpacity, View } from 'react-native';
 import { AppText as Text } from '@/components/ui/AppText';
 import { useSettings } from '@/lib/settings-context';
 import { useToast } from '@/lib/toast-context';
 import { useTranslation } from '@/lib/i18n';
-import { getVoice, isVoiceInstalled, voicesForLang } from '@/lib/tts/catalog';
+import { isVoiceInstalled, voicesForLang } from '@/lib/tts/catalog';
+import { PHONE_PREFIX, READ_LANGS } from '@/lib/tts/languages';
 import { readAloud } from '@/lib/tts/reader';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -33,15 +34,6 @@ interface ReadSheetProps {
   defaultScopeId?: string;
 }
 
-const READ_LANGS: { id: string; label: string }[] = [
-  { id: 'mg', label: 'Malagasy' },
-  { id: 'fr', label: 'Français' },
-  { id: 'en', label: 'English' },
-  { id: 'es', label: 'Español' },
-  { id: 'de', label: 'Deutsch' },
-  { id: 'pt', label: 'Português' },
-];
-
 const SPEEDS = [0.75, 1, 1.25, 1.5];
 
 // Feuille discrète pour lancer la lecture : portée (verset, chapitre, livre…),
@@ -54,16 +46,24 @@ export default function ReadSheet({ visible, onClose, title, lang, scopes, defau
   const [scopeId, setScopeId] = useState('');
   const [langSel, setLangSel] = useState(lang);
   const [speed, setSpeed] = useState(settings.ttsSpeed || 1);
-  const [voiceName, setVoiceName] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ lang: string; id: string } | null>(null);
   const [choice, setChoice] = useState(0);
   const [loading, setLoading] = useState(false);
-  const loadedScopes = useRef<Record<string, string[]>>({});
+  const languages = [
+    ...READ_LANGS,
+    ...Object.entries(settings.ttsVoiceByLang || {})
+      .filter(([id, voice]) => voice.startsWith(PHONE_PREFIX) && !READ_LANGS.some(l => l.id === id))
+      .map(([id]) => ({ id, label: id.toUpperCase() })),
+  ];
+  const selectedId = selection?.lang === langSel ? selection.id : undefined;
+  const localVoice = voicesForLang(langSel).find(v => v.id === selectedId);
+  const phoneVoice = selectedId?.startsWith(PHONE_PREFIX) ? selectedId.slice(PHONE_PREFIX.length) : '';
 
   const usableScopes = useMemo(
     () =>
       scopes
         .map((s) => {
-          const raw = (loadedScopes.current[s.id] || s.items || []).map((x) => String(x || '').trim());
+          const raw = (s.items || []).map((x) => String(x || '').trim());
           // Avec des choix (numéros de versets), on garde l'alignement des index.
           return { ...s, items: s.choices?.length ? raw : raw.filter(Boolean) };
         })
@@ -89,34 +89,35 @@ export default function ReadSheet({ visible, onClose, title, lang, scopes, defau
   // Voix installée pour la langue choisie (sinon : voix du téléphone).
   useEffect(() => {
     let cancelled = false;
+    setSelection(null);
     const check = async () => {
       const preferred = settings.ttsVoiceByLang?.[langSel];
-      const candidates = [preferred, ...voicesForLang(langSel).map((v) => v.id)].filter(Boolean) as string[];
-      let found: string | null = null;
-      for (const id of candidates) {
-        if (await isVoiceInstalled(id)) {
-          found = id;
-          break;
+      let id = preferred || PHONE_PREFIX;
+      if (!preferred) {
+        for (const voice of voicesForLang(langSel)) {
+          if (await isVoiceInstalled(voice.id)) {
+            id = voice.id;
+            break;
+          }
         }
       }
-      if (cancelled) return;
-      const voice = found ? getVoice(found) : null;
-      setVoiceName(voice ? t(voice.labelKey as any) : null);
+      if (!cancelled) setSelection({ lang: langSel, id });
     };
-    if (visible) check();
+    if (visible) check().catch(() => {
+      if (!cancelled) showToast(t('tts_read_error'), 'error');
+    });
     return () => {
       cancelled = true;
     };
   }, [visible, langSel, settings.ttsVoiceByLang]);
 
   const startReading = async () => {
-    if (!activeScope || loading) return;
+    if (!activeScope || !selectedId || loading) return;
     setLoading(true);
     try {
       let items = activeScope.items;
       if (!items.length && activeScope.loadItems) {
         items = (await activeScope.loadItems()).map((x) => String(x || '').trim()).filter(Boolean);
-        loadedScopes.current[activeScope.id] = items;
       }
       if (!items.length) return;
       const toRead = activeScope.choices?.length
@@ -124,6 +125,7 @@ export default function ReadSheet({ visible, onClose, title, lang, scopes, defau
         : items;
       updateSettings({ ttsSpeed: speed });
       readAloud(toRead, {
+        voiceId: selectedId,
         lang: langSel,
         rate: speed,
         title,
@@ -209,7 +211,7 @@ export default function ReadSheet({ visible, onClose, title, lang, scopes, defau
 
             <Text className="text-slate-500 text-[10px] font-bold uppercase tracking-wider mb-2">{t('tts_lang_reading')}</Text>
             <View className="flex-row flex-wrap gap-2 mb-4">
-              {READ_LANGS.map((l) => {
+              {languages.map((l) => {
                 const active = l.id === langSel;
                 return (
                   <TouchableOpacity
@@ -241,16 +243,16 @@ export default function ReadSheet({ visible, onClose, title, lang, scopes, defau
 
             <View className="flex-row items-start bg-slate-950 border border-slate-800 rounded-2xl px-3 py-2.5 mb-4">
               <Text className="text-slate-400 text-[11px] leading-4 flex-1">
-                {voiceName
-                  ? t('tts_voice_ready_offline').replace('{{name}}', voiceName)
-                  : t('tts_phone_fallback')}
+                {!selectedId ? t('loading') : localVoice
+                  ? t('tts_voice_ready_offline').replace('{{name}}', t(localVoice.labelKey as any))
+                  : [t('tts_phone_voice'), phoneVoice, t('tts_phone_fallback')].filter(Boolean).join(' · ')}
               </Text>
             </View>
 
             <TouchableOpacity
               onPress={startReading}
-              disabled={!activeScope || loading}
-              className={`flex-row items-center justify-center py-4 rounded-2xl ${activeScope && !loading ? 'bg-primary' : 'bg-slate-800 opacity-50'}`}
+              disabled={!activeScope || !selectedId || loading}
+              className={`flex-row items-center justify-center py-4 rounded-2xl ${activeScope && selectedId && !loading ? 'bg-primary' : 'bg-slate-800 opacity-50'}`}
             >
               {loading ? (
                 <ActivityIndicator size="small" color="white" />

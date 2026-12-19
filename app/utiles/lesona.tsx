@@ -714,7 +714,7 @@ export default function LesonaSekolySabata() {
     try {
       // Look for an existing note in the global journal for this verse/lesson
       const allNotes = await getAllNotes();
-      let existingNote = allNotes.find((n: any) => n.title === title);
+      let existingNote = allNotes.find((n: any) => !n.isLocked && !n.isTrash && n.title === title);
       
       if (!existingNote) {
         // New note: pre-fill with the verse content so the user can annotate it

@@ -115,6 +115,23 @@ export interface TranslationSchema {
 
   // Journal / Notes
   my_journal: string;
+  note_locked: string;
+  note_locked_delete: string;
+  note_save_error: string;
+  note_stats: string;
+  note_tools: string;
+  note_focus: string;
+  note_trash: string;
+  note_appearance: string;
+  note_print: string;
+  note_share: string;
+  note_pointer: string;
+  note_pin: string;
+  note_unpin: string;
+  note_lock: string;
+  note_unlock: string;
+  note_files: string;
+  note_pin_error: string;
   search_note_placeholder: string;
   all_notes: string;
   new_folder: string;
@@ -398,6 +415,21 @@ export interface TranslationSchema {
   tts_downloading: string;
   tts_download_failed: string;
   tts_read_error: string;
+  tts_storage: string;
+  tts_models: string;
+  tts_installed: string;
+  tts_device: string;
+  tts_voice_mms_ar: string;
+  tts_voice_mms_hi: string;
+  tts_voice_mms_ro: string;
+  tts_voice_mms_ru: string;
+  tts_voice_mms_vi: string;
+  tts_voice_mms_yo: string;
+  tts_restart: string;
+  tts_engine_settings: string;
+  tts_engine_error: string;
+  tts_voice_mms_sw: string;
+  tts_voice_mms_pl: string;
   tts_voice_section: string;
   tts_voice_choice: string;
   tts_voice_female: string;

@@ -165,7 +165,8 @@ export async function getAllNotes() {
         const atts = attsByNoteId[note.id] || [];
         return {
             ...note,
-            content,
+            title: note.title || '',
+            content: content || '',
             folder: note.folder_id, // US-22: Map DB column to property
             isPinned: !!note.is_pinned,
             isLocked: !!note.is_locked,
@@ -181,7 +182,33 @@ export async function getAllNotes() {
     return mappedNotes;
 }
 
-export async function saveNote(note: any) {
+// Une sauvegarde complète (note et pièces jointes) à la fois sur la connexion partagée.
+let noteWrite = Promise.resolve();
+function queueNoteWrite(work: () => Promise<void>) {
+    const task = noteWrite.then(work);
+    noteWrite = task.catch(() => {});
+    return task;
+}
+
+async function removeUnusedFiles(database: SQLite.SQLiteDatabase, files: { uri: string }[]) {
+    if (!FileSystem.documentDirectory) return;
+    const prefix = FileSystem.documentDirectory + 'adventools_notes/';
+    for (const { uri } of files) {
+        // Une sauvegarde importée peut contenir des chemins extérieurs à nos pièces jointes.
+        if (typeof uri !== 'string' || !uri.startsWith(prefix)
+            || !/^(image|video|voice)_\d+_\d+\.[a-z0-9]+$/i.test(uri.slice(prefix.length))) continue;
+        try {
+            const used = await database.getFirstAsync('SELECT 1 FROM attachments WHERE uri = ? LIMIT 1', [uri]);
+            if (!used) await FileSystem.deleteAsync(uri, { idempotent: true });
+        } catch { /* La note a déjà été enregistrée. */ }
+    }
+}
+
+export function saveNote(note: any) {
+    return queueNoteWrite(() => persistNote(note));
+}
+
+async function persistNote(note: any) {
     const database = await initUserStorage();
     const noteId = note.id || uniqueId();
     const noteType = note.type || 'text';
@@ -194,75 +221,46 @@ export async function saveNote(note: any) {
     const isTrashVal = note.isTrash ? 1 : 0;
     const deletedAtVal = note.deletedAt || null;
 
-    await database.runAsync(
-        'INSERT OR REPLACE INTO notes (id, type, title, content, color, folder_id, date, is_pinned, is_locked, is_trash, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [noteId, noteType, note.title || '', encryptedContent, note.color || null, note.folder || null, noteDate, isPinnedVal, isLockedVal, isTrashVal, deletedAtVal]
-    );
-    
-    // Update attachments
-    // To be professional and save space, we should delete files that are no longer used
-    const oldAtts: any[] = await database.getAllAsync('SELECT uri FROM attachments WHERE note_id = ?', [noteId]);
-    const newUris = new Set<string>();
-    if (note.attachments) {
-        if (note.attachments.images) note.attachments.images.forEach((u: string) => newUris.add(u));
-        if (note.attachments.videos) note.attachments.videos.forEach((u: string) => newUris.add(u));
-        if (note.attachments.voice) note.attachments.voice.forEach((v: any) => newUris.add(v.uri));
-    }
+    const oldFiles = await database.getAllAsync<{ uri: string }>('SELECT uri FROM attachments WHERE note_id = ?', [noteId]);
+    await database.withTransactionAsync(async () => {
+        await database.runAsync(
+            'INSERT OR REPLACE INTO notes (id, type, title, content, color, folder_id, date, is_pinned, is_locked, is_trash, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [noteId, noteType, note.title || '', encryptedContent, note.color || null, note.folder || null, noteDate, isPinnedVal, isLockedVal, isTrashVal, deletedAtVal]
+        );
 
-    // Delete files that are in oldAtts but NOT in newUris
-    for (const old of oldAtts) {
-        if (!newUris.has(old.uri)) {
-            try {
-                const fileInfo = await FileSystem.getInfoAsync(old.uri);
-                if (fileInfo.exists) {
-                    await FileSystem.deleteAsync(old.uri, { idempotent: true });
+        await database.runAsync('DELETE FROM attachments WHERE note_id = ?', [noteId]);
+
+        if (note.attachments) {
+            if (note.attachments.images) {
+                for (let uri of note.attachments.images) {
+                    await database.runAsync('INSERT INTO attachments (id, note_id, type, uri) VALUES (?, ?, ?, ?)', [uniqueId(), noteId, 'image', uri]);
                 }
-            } catch (e) {
-                console.error("Failed to cleanup orphaned attachment file:", old.uri, e);
+            }
+            if (note.attachments.videos) {
+                for (let uri of note.attachments.videos) {
+                    await database.runAsync('INSERT INTO attachments (id, note_id, type, uri) VALUES (?, ?, ?, ?)', [uniqueId(), noteId, 'video', uri]);
+                }
+            }
+            if (note.attachments.voice) {
+                for (let v of note.attachments.voice) {
+                    await database.runAsync('INSERT INTO attachments (id, note_id, type, uri, duration) VALUES (?, ?, ?, ?, ?)', [uniqueId(), noteId, 'voice', v.uri, v.duration || null]);
+                }
             }
         }
-    }
-
-    await database.runAsync('DELETE FROM attachments WHERE note_id = ?', [noteId]);
-    
-    if (note.attachments) {
-        if (note.attachments.images) {
-            for (let uri of note.attachments.images) {
-                await database.runAsync('INSERT INTO attachments (id, note_id, type, uri) VALUES (?, ?, ?, ?)', [uniqueId(), noteId, 'image', uri]);
-            }
-        }
-        if (note.attachments.videos) {
-            for (let uri of note.attachments.videos) {
-                await database.runAsync('INSERT INTO attachments (id, note_id, type, uri) VALUES (?, ?, ?, ?)', [uniqueId(), noteId, 'video', uri]);
-            }
-        }
-        if (note.attachments.voice) {
-            for (let v of note.attachments.voice) {
-                await database.runAsync('INSERT INTO attachments (id, note_id, type, uri, duration) VALUES (?, ?, ?, ?, ?)', [uniqueId(), noteId, 'voice', v.uri, v.duration || null]);
-            }
-        }
-    }
+    });
+    await removeUnusedFiles(database, oldFiles);
 }
 
-export async function deleteNoteFromDb(id: string) {
-    const database = await initUserStorage();
-    
-    // 1. Find all attachments for this note and delete their files
-    const atts: any[] = await database.getAllAsync('SELECT uri FROM attachments WHERE note_id = ?', [id]);
-    for (const att of atts) {
-        try {
-            const fileInfo = await FileSystem.getInfoAsync(att.uri);
-            if (fileInfo.exists) {
-                await FileSystem.deleteAsync(att.uri, { idempotent: true });
-            }
-        } catch (e) {
-            console.error("Failed to delete attachment file:", att.uri, e);
-        }
-    }
-
-    // 2. Delete from database
-    await database.runAsync('DELETE FROM notes WHERE id = ?', [id]);
-    await database.runAsync('DELETE FROM attachments WHERE note_id = ?', [id]);
+export function deleteNoteFromDb(id: string) {
+    return queueNoteWrite(async () => {
+        const database = await initUserStorage();
+        const files = await database.getAllAsync<{ uri: string }>('SELECT uri FROM attachments WHERE note_id = ?', [id]);
+        await database.withTransactionAsync(async () => {
+            await database.runAsync('DELETE FROM attachments WHERE note_id = ?', [id]);
+            await database.runAsync('DELETE FROM notes WHERE id = ?', [id]);
+        });
+        await removeUnusedFiles(database, files);
+    });
 }
 
 // --- LESSON NOTES (School of Sabbath - ISOLATED from global Notes) ---
@@ -300,12 +298,19 @@ export async function getFolders() {
     return rows.map(r => r.name);
 }
 
-export async function saveFolders(folders: string[]) {
-    const database = await initUserStorage();
-    await database.runAsync('DELETE FROM folders');
-    for (let f of folders) {
-        await database.runAsync('INSERT INTO folders (id, name) VALUES (?, ?)', [f, f]);
-    }
+export function saveFolders(folders: string[], change?: { from: string; to?: string }) {
+    return queueNoteWrite(async () => {
+        const database = await initUserStorage();
+        await database.withTransactionAsync(async () => {
+            for (const f of folders) {
+                await database.runAsync('INSERT OR IGNORE INTO folders (id, name) VALUES (?, ?)', [f, f]);
+            }
+            if (change) {
+                await database.runAsync('UPDATE notes SET folder_id = ? WHERE folder_id = ?', [change.to ?? null, change.from]);
+                await database.runAsync('DELETE FROM folders WHERE id = ?', [change.from]);
+            }
+        });
+    });
 }
 
 // --- BIBLE MARKUP ---
@@ -349,10 +354,18 @@ export async function getHistory(limit = 10, options?: { includeTypes?: string[]
     params.push(limit);
 
     const rows: any[] = await database.getAllAsync(query, params);
-    return rows.map(r => ({
+    const history = rows.map(r => ({
         ...r,
         params: r.params_json ? JSON.parse(r.params_json) : null
     }));
+    // Ne pas réafficher les anciens titres après verrouillage ou suppression.
+    const ids = history.filter(r => r.type === 'note').map(r => r.params?.id).filter(Boolean);
+    if (!ids.length) return history.filter(r => r.type !== 'note');
+    const visible = await database.getAllAsync<{ id: string }>(
+        `SELECT id FROM notes WHERE COALESCE(is_locked, 0) = 0 AND COALESCE(is_trash, 0) = 0
+          AND id IN (${ids.map(() => '?').join(',')})`, ids);
+    const allowed = new Set(visible.map(n => n.id));
+    return history.filter(r => r.type !== 'note' || allowed.has(r.params?.id));
 }
 
 export async function saveHistory(item: { type: string, title: string, subtitle: string, timestamp: number, params?: any }) {
@@ -424,7 +437,7 @@ export async function exportAllData(categories?: string[]) {
     const asyncStorageData: Record<string, string | null> = {};
     for (const key of allKeys) {
         // Exclude system cache or temporary files
-        if (key === 'pdf_manifest_cache') continue;
+        if (key === 'pdf_manifest_cache' || key === 'adventools_note_lock_pin') continue;
 
         let category = 'others';
         if (key.startsWith('hymne_edit_') || key.startsWith('hymn_favorites_')) {
@@ -517,6 +530,7 @@ export async function importData(backup: any) {
         if (d.asyncStorage) {
             const pairs: [string, string][] = [];
             for (const [key, value] of Object.entries(d.asyncStorage)) {
+                if (key === 'adventools_note_lock_pin') continue;
                 if (value !== null && value !== undefined) {
                     pairs.push([key, String(value)]);
                 }

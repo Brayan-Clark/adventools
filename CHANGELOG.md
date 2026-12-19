@@ -2,6 +2,25 @@
 
 Toutes les modifications notables apportées à ce projet seront documentées dans ce fichier.
 
+## [1.3.10] - 2026-12-19
+
+### Lecture à voix haute
+- Les textes longs sont découpés en phrases courtes. La voix du téléphone réessaie une fois en cas d’erreur et reprend au début de la phrase interrompue après une pause.
+- Dans **Paramètres → Lecture**, retrouvez la vitesse, le stockage des modèles, les 15 modèles téléchargeables et les voix du téléphone. Le catalogue accueille l’arabe, le hindi, le polonais, le roumain, le russe, le swahili, le vietnamien et le yoruba.
+- Les modèles locaux préparent au maximum deux extraits audio temporaires. L’application les nettoie après lecture et libère le modèle en mémoire. Une erreur de modèle hors ligne ne déclenche plus de lecture par un fournisseur externe.
+
+### Notes
+- L’en-tête du journal est plus compact. Le bouton de statistiques affiche les compteurs à la demande.
+- Dans une note, utilisez le bouton d’agrandissement pour masquer les outils et le menu **…** pour les actions secondaires. Le changement de dossier conserve les notes.
+- La recherche, l’historique, les notes rapides et la lecture groupée excluent les notes verrouillées et la corbeille.
+- Les deux écrans acceptent les codes PIN de 4 à 8 chiffres. Sur mobile, le PIN existant est transféré vers le stockage sécurisé de l’appareil.
+- La note et ses pièces jointes sont enregistrées ensemble. Le nettoyage préserve les fichiers encore utilisés par d’autres notes.
+
+### Maintenance
+- Mise à jour de dépendances de sécurité et ajout de tests automatiques avant la construction de l’APK.
+
+---
+
 ## [1.3.9] - 2026-12-17
 
 ### 🐛 Corrections

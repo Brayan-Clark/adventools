@@ -139,13 +139,15 @@ export default function SearchScreen() {
 
     try {
       // 1. Search in Notes (SQLite)
-      // Since content is encrypted, we MUST fetch all notes and decrypt them in JS to search.
+      // Filtrer avant déchiffrement pour exclure les notes protégées et la corbeille.
       const db = await initUserStorage();
-      const notes: any[] = await db.getAllAsync('SELECT * FROM notes');
+      const notes: any[] = await db.getAllAsync(
+        "SELECT id, title, content FROM notes WHERE type != 'lesson_note' AND COALESCE(is_locked, 0) = 0 AND COALESCE(is_trash, 0) = 0"
+      );
 
       for (const note of notes) {
         const decryptedContent = note.content ? decryptData(note.content) : '';
-        const normTitle = normalizeText(note.title);
+        const normTitle = normalizeText(note.title || '');
         const normContent = normalizeText(decryptedContent);
         
         if (normTitle.includes(lowerQuery) || normContent.includes(lowerQuery)) {

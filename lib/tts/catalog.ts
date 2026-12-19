@@ -3,7 +3,7 @@
 //
 // • MG-Voca : 2 voix malgaches (femme, homme), 21 Mo, déjà gérée par mgvoca.ts.
 // • MMS-TTS : voix neuronales Meta (CC BY-NC 4.0, app non commerciale), ~37 Mo
-//   chacune, disponibles pour mg, fr, en, es, de, pt.
+//   chacune, au format ONNX quantifié.
 //
 // Internet n'est nécessaire que pour le téléchargement. Une fois le fichier
 // sur le téléphone, la lecture marche sans réseau.
@@ -111,6 +111,94 @@ export const VOICES: VoiceDef[] = [
     files: MMS_FILES({ model: 38362603, vocab: 480, config: 1656 }),
     license: 'CC BY-NC 4.0 (Meta MMS)',
   },
+  {
+    id: 'mms-ar',
+    kind: 'mms',
+    lang: 'ar',
+    labelKey: 'tts_voice_mms_ar',
+    bytes: 38361836 + 460 + 1656,
+    repo: 'Xenova/mms-tts-ara',
+    revision: 'e9dd80f91dcc6fb96b590806bb15421ec6d381c4',
+    files: MMS_FILES({ model: 38361836, vocab: 460, config: 1656 }),
+    license: 'CC BY-NC 4.0 (Meta MMS)',
+  },
+  {
+    id: 'mms-hi',
+    kind: 'mms',
+    lang: 'hi',
+    labelKey: 'tts_voice_mms_hi',
+    bytes: 38368171 + 907 + 1656,
+    repo: 'Xenova/mms-tts-hin',
+    revision: '3fc18cc9d5ce10023fb0d22e8339e318fdcae9d9',
+    files: MMS_FILES({ model: 38368171, vocab: 907, config: 1656 }),
+    license: 'CC BY-NC 4.0 (Meta MMS)',
+  },
+  {
+    id: 'mms-ro',
+    kind: 'mms',
+    lang: 'ro',
+    labelKey: 'tts_voice_mms_ro',
+    bytes: 38360875 + 374 + 1656,
+    repo: 'Xenova/mms-tts-ron',
+    revision: 'a7a1fedb0fa386e8e7a8067fd9081c19bb04dcfb',
+    files: MMS_FILES({ model: 38360875, vocab: 374, config: 1656 }),
+    license: 'CC BY-NC 4.0 (Meta MMS)',
+  },
+  {
+    id: 'mms-ru',
+    kind: 'mms',
+    lang: 'ru',
+    labelKey: 'tts_voice_mms_ru',
+    bytes: 38362796 + 511 + 1656,
+    repo: 'Xenova/mms-tts-rus',
+    revision: '4eae20fc9e3442ec4ad1254d7f703a8cbbbab692',
+    files: MMS_FILES({ model: 38362796, vocab: 511, config: 1656 }),
+    license: 'CC BY-NC 4.0 (Meta MMS)',
+  },
+  {
+    id: 'mms-vi',
+    kind: 'mms',
+    lang: 'vi',
+    labelKey: 'tts_voice_mms_vi',
+    bytes: 38372589 + 1152 + 1656,
+    repo: 'Xenova/mms-tts-vie',
+    revision: '7f40ca63bb6072ac57026210f2fea55242511214',
+    files: MMS_FILES({ model: 38372589, vocab: 1152, config: 1656 }),
+    license: 'CC BY-NC 4.0 (Meta MMS)',
+  },
+  {
+    id: 'mms-yo',
+    kind: 'mms',
+    lang: 'yo',
+    labelKey: 'tts_voice_mms_yo',
+    bytes: 38362603 + 488 + 1656,
+    repo: 'Xenova/mms-tts-yor',
+    revision: 'f6e0fa5aa1e68fb3537e1e2cd2dc5a34b64717a8',
+    files: MMS_FILES({ model: 38362603, vocab: 488, config: 1656 }),
+    license: 'CC BY-NC 4.0 (Meta MMS)',
+  },
+  {
+    id: 'mms-sw',
+    kind: 'mms',
+    lang: 'sw',
+    labelKey: 'tts_voice_mms_sw',
+    bytes: 38475490 + 423 + 1654,
+    repo: 'bernettorlando/mms-tts-swh-ONNX-q8',
+    revision: '855ca1d309616d5c8ab1a71dae82274ef9ecb4f7',
+    files: MMS_FILES({ model: 38475490, vocab: 423, config: 1654 }),
+    license: 'CC BY-NC 4.0 (Meta MMS)',
+  },
+  {
+    id: 'mms-pl',
+    kind: 'mms',
+    lang: 'pl',
+    labelKey: 'tts_voice_mms_pl',
+    bytes: 38298086 + 558 + 1803,
+    repo: 'payam1394/traxlate-mms-tts-pol',
+    revision: 'ba59a2a4be5913fd1fa5faacedc269f0287ad354',
+    files: MMS_FILES({ model: 38298086, vocab: 558, config: 1803 }),
+    license: 'CC BY-NC 4.0 (Meta MMS)',
+  },
 ];
 
 export const getVoice = (id: string): VoiceDef | undefined => VOICES.find((v) => v.id === id);
@@ -207,14 +295,47 @@ async function downloadVoiceMms(voice: VoiceDef, onProgress?: (fraction: number)
   }
 }
 
+const downloads = new Map<string, number>();
+const listeners = new Set<(id: string) => void>();
+
+export function watchDownloads(listener: (id: string) => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export const downloadProgress = (id: string) => downloads.get(id);
+
+async function clearParts(id: string) {
+  const dir = mmsVoiceDir(id);
+  const names = await FileSystem.readDirectoryAsync(dir).catch(() => []);
+  await Promise.all(names.filter(name => name.endsWith('.part')).map(name =>
+    FileSystem.deleteAsync(dir + name, { idempotent: true }).catch(() => {})));
+}
+
+// Les téléchargements interrompus par la fermeture de l'application ne reprennent pas.
+const cleanup = FileSystem.readDirectoryAsync(FileSystem.documentDirectory + 'voices/')
+  .then(ids => Promise.all(ids.filter(id => getVoice(id)).map(clearParts)))
+  .catch(() => {});
+
 export async function downloadVoice(id: string, onProgress?: (fraction: number) => void): Promise<void> {
   const voice = getVoice(id);
   if (!voice) throw new Error('Voix inconnue.');
-  if (voice.kind === 'mgvoca') {
-    await downloadMgVoca(onProgress);
-    return;
+  if (downloads.has(id)) throw new Error('Téléchargement déjà en cours.');
+  const progress = (fraction: number) => {
+    downloads.set(id, fraction);
+    for (const listener of listeners) listener(id);
+    onProgress?.(fraction);
+  };
+  try {
+    progress(0);
+    await cleanup;
+    if (voice.kind === 'mgvoca') await downloadMgVoca(progress);
+    else await downloadVoiceMms(voice, progress);
+  } finally {
+    await clearParts(id);
+    downloads.delete(id);
+    for (const listener of listeners) listener(id);
   }
-  await downloadVoiceMms(voice, onProgress);
 }
 
 export async function removeVoice(id: string): Promise<void> {

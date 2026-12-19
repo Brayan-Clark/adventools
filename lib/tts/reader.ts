@@ -4,7 +4,7 @@
 // • Voix téléchargée (MG-Voca ou MMS-TTS) si elle est installée pour la langue.
 //   Tout se passe alors hors ligne. La phrase suivante est calculée pendant que
 //   la précédente sonne : pas de blanc entre elles.
-// • Sinon : la voix du téléphone (expo-speech), hors ligne elle aussi.
+// • Sinon : la voix du téléphone (expo-speech), selon le moteur installé.
 //
 // Une seule lecture à la fois dans toute l'application ; `stopReading()`
 // l'arrête net, où qu'elle ait été lancée. `onItem(i)` annonce le passage lu
@@ -12,12 +12,15 @@
 // est observable pour la mini-barre de lecture.
 // ---------------------------------------------------------------------------
 import * as FileSystem from 'expo-file-system/legacy';
+import { Platform } from 'react-native';
+import { File } from 'expo-file-system';
+import { PHONE_PREFIX } from './languages';
 import * as Speech from 'expo-speech';
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { useEffect, useState } from 'react';
 import { getSetting } from '../user-storage';
 import { isVoiceInstalled, voicesForLang, type VoiceDef } from './catalog';
-import { splitForSpeech, wavBytes, toBase64 } from './text';
+import { splitForSpeech, wavBytes } from './text';
 
 export interface ReadOptions {
   /** Langue du texte : 'mg' (malagasy), 'fr', 'en'… */
@@ -34,8 +37,6 @@ export interface ReadOptions {
   onItem?: (index: number) => void;
   onDone?: () => void;
   onError?: (message: string) => void;
-  /** La voix téléchargée n'a pas pu servir : la lecture continue avec celle du téléphone. */
-  onWarning?: (message: string) => void;
 }
 
 export interface ReadState {
@@ -78,7 +79,21 @@ export function useReadState(): ReadState {
 let run = 0; // numéro de la lecture en cours ; tout changement l'interrompt
 let player: AudioPlayer | null = null;
 let finishPlayback: (() => void) | null = null;
+let pausePhone: (() => void) | null = null;
+let speechStopped = Promise.resolve();
 let paused = false;
+const dir = FileSystem.cacheDirectory && FileSystem.cacheDirectory + 'tts/';
+// Efface aussi les restes d'une fermeture brutale au démarrage du lecteur.
+const clearCache = async () => {
+  if (dir) await FileSystem.deleteAsync(dir, { idempotent: true }).catch(() => {});
+};
+let pending = clearCache();
+
+export async function stopAndRelease(): Promise<void> {
+  stopReading();
+  await pending;
+}
+
 let pauseWaiters: (() => void)[] = [];
 
 const SPEECH_LANG: Record<string, string> = { fr: 'fr-FR', en: 'en-US', mg: 'fr-FR', es: 'es-ES', de: 'de-DE', pt: 'pt-PT', it: 'it-IT' };
@@ -99,14 +114,7 @@ function waitWhilePaused(me: number): Promise<void> {
 export function stopReading(): void {
   run += 1;
   paused = false;
-  Speech.stop();
-  try {
-    player?.pause();
-    player?.remove();
-  } catch {
-    /* déjà libéré */
-  }
-  player = null;
+  if (pausePhone) speechStopped = Speech.stop().catch(() => {});
   finishPlayback?.();
   finishPlayback = null;
   releasePauseWaiters();
@@ -118,47 +126,59 @@ export function togglePause(): void {
   if (!state.active) return;
   paused = !paused;
   setState({ paused });
-  try {
-    if (paused) {
-      player?.pause();
-      Speech.pause();
-    } else {
-      player?.play();
-      Speech.resume();
-      releasePauseWaiters();
-    }
-  } catch {
-    /* le lecteur n'est pas prêt */
+  if (paused) {
+    player?.pause();
+    // Android ne sait pas suspendre une phrase. On la rejoue à la reprise.
+    pausePhone?.();
+  } else {
+    player?.play();
+    releasePauseWaiters();
   }
 }
 
-export const isReading = () => finishPlayback !== null;
+export const isReading = () => state.active;
 export const isPaused = () => paused;
 
 function playFile(uri: string, me: number): Promise<void> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     if (me !== run) return resolve();
     const p = createAudioPlayer({ uri });
     player = p;
+    let lastTime = -1;
+    let lastProgress = Date.now();
     let done = false;
-    const end = () => {
+    let sub: { remove(): void } | undefined;
+    const timer = setInterval(() => {
+      if (paused) lastProgress = Date.now();
+      else if (Date.now() - lastProgress > 30000) end(new Error('Audio timeout'));
+    }, 5000);
+    const end = (error?: unknown) => {
       if (done) return;
       done = true;
-      sub.remove();
+      clearInterval(timer);
+      if (finishPlayback === end) finishPlayback = null;
+      if (player === p) player = null;
       try {
+        sub?.remove();
         p.remove();
       } catch {
         /* déjà libéré */
       }
-      if (player === p) player = null;
-      resolve();
+      if (error) reject(error);
+      else resolve();
     };
     finishPlayback = end;
-    const sub = p.addListener('playbackStatusUpdate', (s) => {
-      if (s.didJustFinish) end();
-    });
-    if (paused) p.pause();
-    p.play();
+    try {
+      sub = p.addListener('playbackStatusUpdate', (status) => {
+        if (status.currentTime !== lastTime) lastProgress = Date.now();
+        lastTime = status.currentTime;
+        if (status.didJustFinish || status.playbackState === 'ended') end();
+        else if (status.playbackState === 'error') end(new Error('Audio error'));
+      });
+      if (!paused) p.play();
+    } catch (error) {
+      end(error);
+    }
   });
 }
 
@@ -177,24 +197,16 @@ async function loadStoredSettings(): Promise<StoredSettings> {
   }
 }
 
-// Choisit la voix à utiliser : voix forcée, puis voix préférée de la langue,
-// puis la première voix installée pour cette langue.
-async function pickVoice(lang: string, opts: ReadOptions, stored: StoredSettings): Promise<VoiceDef | null> {
-  const candidates: string[] = [];
-  if (opts.voiceId) candidates.push(opts.voiceId);
-  const preferred = stored.ttsVoiceByLang?.[lang];
-  if (preferred) candidates.push(preferred);
-  if (lang === 'mg') candidates.push('mgvoca', 'mms-mg');
-  else candidates.push(`mms-${lang}`);
-  for (const voice of voicesForLang(lang)) candidates.push(voice.id);
-  const seen = new Set<string>();
-  for (const id of candidates) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    if (await isVoiceInstalled(id)) {
-      const voice = voicesForLang(lang).find((v) => v.id === id);
-      if (voice) return voice;
-    }
+// Une sélection explicite reste locale même si le modèle a disparu.
+async function pickVoice(lang: string, preferred?: string): Promise<VoiceDef | null> {
+  const voices = voicesForLang(lang);
+  if (preferred) {
+    const voice = voices.find(v => v.id === preferred);
+    if (!voice || !(await isVoiceInstalled(voice.id))) throw new Error('Model unavailable');
+    return voice;
+  }
+  for (const voice of voices) {
+    if (await isVoiceInstalled(voice.id)) return voice;
   }
   return null;
 }
@@ -202,112 +214,163 @@ async function pickVoice(lang: string, opts: ReadOptions, stored: StoredSettings
 type Synth = (sentence: string, rate: number) => Promise<{ pcm: Float32Array; sampleRate: number } | null>;
 
 async function readWithEngine(engine: Synth, items: string[], opts: ReadOptions, me: number, rate: number): Promise<void> {
-  // File de morceaux : chaque phrase garde le numéro de son passage.
-  const queue = items.flatMap((text, item) => splitForSpeech(text).map((sentence) => ({ sentence, item })));
-  const dir = `${FileSystem.cacheDirectory}tts/`;
-  await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
-  const render = async (i: number): Promise<string | null> => {
-    const res = await engine(queue[i].sentence, rate);
-    if (!res?.pcm || me !== run) return null;
-    const uri = `${dir}phrase-${me}-${i}.wav`;
-    await FileSystem.writeAsStringAsync(uri, toBase64(wavBytes(res.pcm, res.sampleRate, 0.25)), { encoding: FileSystem.EncodingType.Base64 });
-    return uri;
-  };
-  let lastItem = -1;
-  let next = queue.length ? render(0) : null;
-  for (let i = 0; i < queue.length && me === run; i += 1) {
-    const uri = await next;
-    // La phrase suivante se calcule pendant que celle-ci sonne.
-    next = i + 1 < queue.length ? render(i + 1) : null;
-    if (me !== run) break;
-    if (queue[i].item !== lastItem) {
-      lastItem = queue[i].item;
-      setState({ current: lastItem });
-      opts.onItem?.(lastItem);
+  if (!dir) throw new Error('Cache indisponible');
+  await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+  // Garder au plus deux WAV, même pour un livre entier.
+  function* passages() {
+    for (let item = 0; item < items.length; item++) {
+      for (const sentence of splitForSpeech(items[item], 175)) yield { item, sentence };
     }
-    if (uri) {
+  }
+  let index = 0;
+  const iterator = passages();
+  const render = async () => {
+    if (me !== run) return null;
+    const part = iterator.next();
+    if (part.done) return null;
+    const { item, sentence } = part.value;
+    const res = await engine(sentence, rate);
+    if (!res?.pcm.length || me !== run) return { item, uri: null };
+    const uri = dir + 'phrase-' + me + '-' + index++ + '.wav';
+    new File(uri).write(wavBytes(res.pcm, res.sampleRate, 0.25));
+    return { item, uri };
+  };
+  // Une erreur de préchargement peut arriver avant la fin du son en cours.
+  const prepare = () => render().catch((error: unknown) => ({ error }));
+  let next = prepare();
+  let lastItem = -1;
+  try {
+    while (me === run) {
+      const part = await next;
+      if (!part || me !== run) break;
+      if ('error' in part) throw part.error;
       await waitWhilePaused(me);
       if (me !== run) break;
-      await playFile(uri, me);
-      FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+      if (part.item !== lastItem) {
+        lastItem = part.item;
+        setState({ current: lastItem });
+        opts.onItem?.(lastItem);
+      }
+      next = prepare();
+      if (part.uri) {
+        await playFile(part.uri, me);
+        await FileSystem.deleteAsync(part.uri, { idempotent: true });
+      }
+    }
+  } finally {
+    await next;
+    await clearCache();
+  }
+}
+
+async function readWithPhone(items: string[], opts: ReadOptions, me: number, rate: number, voice?: string) {
+  const limit = Math.min(240, Speech.maxSpeechInputLength || 240);
+  for (let i = 0; i < items.length && me === run; i++) {
+    await waitWhilePaused(me);
+    if (me !== run) return;
+    setState({ current: i });
+    opts.onItem?.(i);
+    for (const sentence of splitForSpeech(items[i], limit)) {
+      let completed = false;
+      let retried = false;
+      while (!completed && me === run) {
+        await waitWhilePaused(me);
+        await speechStopped;
+        if (paused || me !== run) continue;
+        completed = await new Promise<boolean>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            speechStopped = Speech.stop().catch(() => {});
+            reject(new Error('TTS timeout'));
+          }, 120000);
+          const finish = (success: boolean, error?: Error) => {
+            clearTimeout(timer);
+            if (error) reject(error);
+            else resolve(success);
+          };
+          finishPlayback = () => finish(false);
+          pausePhone = () => {
+            finish(false);
+            speechStopped = Speech.stop().catch(() => {});
+          };
+          try {
+            Speech.speak(sentence, {
+              // Expo Android construit Locale(language) avec un seul argument.
+              language: Platform.OS === 'android' ? opts.lang : SPEECH_LANG[opts.lang] || opts.lang,
+              voice,
+              rate,
+              onDone: () => finish(true),
+              onStopped: () => finish(false, new Error('TTS interrupted')),
+              onError: (error) => finish(false, error || new Error('TTS error')),
+            });
+          } catch (error) {
+            clearTimeout(timer);
+            reject(error);
+          }
+        }).catch(error => {
+          if (retried || me !== run) throw error;
+          retried = true;
+          return false;
+        }).finally(() => {
+          pausePhone = null;
+          finishPlayback = null;
+        });
+      }
+      if (me !== run) return;
     }
   }
 }
 
-function readWithPhone(items: string[], opts: ReadOptions, me: number, rate: number): Promise<void> {
-  return new Promise((resolve) => {
-    const speakAt = (i: number) => {
-      if (me !== run || i >= items.length) return resolve();
-      setState({ current: i });
-      opts.onItem?.(i);
-      const speak = () => {
-        if (me !== run) return resolve();
-        Speech.speak(items[i], {
-          language: SPEECH_LANG[opts.lang] || opts.lang,
-          rate,
-          onDone: () => {
-            if (paused) waitWhilePaused(me).then(() => speakAt(i + 1));
-            else speakAt(i + 1);
-          },
-          onStopped: () => resolve(),
-          onError: () => resolve(),
-        });
-      };
-      if (paused) waitWhilePaused(me).then(speak);
-      else speak();
-    };
-    finishPlayback = () => resolve();
-    speakAt(0);
-  });
-}
-
 // Lit les passages `items` dans l'ordre. Une nouvelle lecture coupe la
 // précédente. Renvoie quand la lecture est finie ou arrêtée.
-export async function readAloud(items: string[], opts: ReadOptions): Promise<void> {
+export function readAloud(items: string[], opts: ReadOptions): Promise<void> {
   stopReading();
   const me = run;
+  // Attendre la fin du calcul ONNX avant de réutiliser ou libérer une session.
+  const task = pending.then(() => readSession(items, opts, me));
+  pending = task.catch(() => {});
+  return task;
+}
+
+async function readSession(items: string[], opts: ReadOptions, me: number) {
+  if (me !== run) return;
   const texts = items.map((t) => String(t || '').trim()).filter(Boolean);
   if (!texts.length) return;
-  finishPlayback = () => {};
   const stored = await loadStoredSettings();
   if (me !== run) return;
   const rate = Math.min(2, Math.max(0.5, opts.rate ?? stored.ttsSpeed ?? 1));
   const speaker = opts.speaker ?? stored.mgVoice ?? 0;
   setState({ active: true, paused: false, title: opts.title || '', current: 0, total: texts.length });
+  let unload: (() => Promise<void>) | undefined;
   try {
-    await setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
-    const voice = await pickVoice(opts.lang, opts, stored);
-    let engine: Synth | null = null;
+    await setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => {});
+    const preferred = opts.voiceId ?? stored.ttsVoiceByLang?.[opts.lang];
+    const phone = preferred?.startsWith(PHONE_PREFIX);
+    const voice = phone ? null : await pickVoice(opts.lang, preferred);
+    if (me !== run) return;
+    // Ne jamais envoyer le texte à un moteur potentiellement distant en cas
+    // d'échec d'une voix présentée à l'utilisateur comme hors ligne.
     if (voice?.kind === 'mgvoca') {
-      try {
-        const mod = await import('./mgvoca-engine');
-        const sampleRate = await mod.mgVocaSampleRate();
-        engine = async (sentence, r) => {
-          const pcm = await mod.synthesizeMg(sentence, speaker, r);
-          return pcm ? { pcm, sampleRate } : null;
-        };
-      } catch (err) {
-        engine = null;
-        opts.onWarning?.(String((err as Error)?.message || err));
-      }
+      const mod = await import('./mgvoca-engine');
+      unload = mod.unloadMgVoca;
+      const sampleRate = await mod.mgVocaSampleRate();
+      if (me !== run) return;
+      await readWithEngine(async (sentence, r) => {
+        const pcm = await mod.synthesizeMg(sentence, speaker, r);
+        return pcm ? { pcm, sampleRate } : null;
+      }, texts, opts, me, rate);
     } else if (voice?.kind === 'mms') {
-      try {
-        const mod = await import('./mms-engine');
-        // Vérifie que le modèle s'ouvre avant de commencer.
-        const voiceId = voice.id;
-        await mod.preloadMmsVoice(voiceId);
-        engine = (sentence, r) => mod.synthesizeMms(voiceId, sentence, r);
-      } catch (err) {
-        engine = null;
-        opts.onWarning?.(String((err as Error)?.message || err));
-      }
+      const mod = await import('./mms-engine');
+      unload = mod.unloadMmsVoice;
+      if (me !== run) return;
+      await readWithEngine((sentence, r) => mod.synthesizeMms(voice.id, sentence, r), texts, opts, me, rate);
+    } else if (opts.lang !== 'mg' || !opts.mgOnly) {
+      await readWithPhone(texts, opts, me, rate, preferred?.slice(PHONE_PREFIX.length) || undefined);
     }
-    if (engine) await readWithEngine(engine, texts, opts, me, rate);
-    else if (opts.lang !== 'mg' || !opts.mgOnly) await readWithPhone(texts, opts, me, rate);
     if (me === run) opts.onDone?.();
   } catch (err) {
     if (me === run) opts.onError?.(String((err as Error)?.message || err));
   } finally {
+    await unload?.().catch(() => {});
     if (me === run) {
       finishPlayback = null;
       paused = false;

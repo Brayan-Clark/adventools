@@ -27,6 +27,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
 
     steps:
       - uses: actions/checkout@v4
@@ -53,19 +55,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Vérifier que la version correspond à app.json
-        if: ${{ !inputs.dry_run }}
         run: |
+          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Format de version invalide"
+            exit 1
+          fi
           APP_VERSION=$(node -p "require('./app.json').expo.version")
-          if [ "$APP_VERSION" != "${{ inputs.version }}" ]; then
-            echo "::error::app.json est en $APP_VERSION mais la publication demande ${{ inputs.version }}."
-            echo "::error::Lancez 'npm run release -- ${{ inputs.version }}' qui met à jour app.json avant de déclencher ce workflow."
+          if [[ "${{ inputs.dry_run }}" != "true" && "$APP_VERSION" != "$RELEASE_VERSION" ]]; then
+            echo "::error::app.json est en $APP_VERSION mais la publication demande $RELEASE_VERSION."
+            echo "::error::Lancez 'npm run release -- $RELEASE_VERSION' qui met à jour app.json avant de déclencher ce workflow."
             exit 1
           fi
 
       - name: Extraire les notes de version du CHANGELOG
         id: notes
         run: |
-          node scripts/changelog.mjs "${{ inputs.version }}" > RELEASE_NOTES.md
+          node scripts/changelog.mjs "$RELEASE_VERSION" > RELEASE_NOTES.md
           echo "--- notes extraites ---"
           cat RELEASE_NOTES.md
 
@@ -73,6 +78,9 @@ jobs:
 
       - name: Contrôle TypeScript
         run: npx tsc --noEmit
+
+      - name: Tests des notes et de la lecture vocale
+        run: node --test scripts/tts.test.cjs scripts/notes.test.cjs
 
       - name: Générer le projet natif
         run: npx expo prebuild --platform android --no-install
@@ -104,13 +112,14 @@ jobs:
       # (« OutOfMemoryError: Java heap space » à :app:packageRelease).
       - name: Construire l'APK signé
         working-directory: android
+        env:
+          ORG_GRADLE_PROJECT_ADVENTOOLS_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_ADVENTOOLS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_ADVENTOOLS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           ./gradlew app:assembleRelease -x lint -x test --no-daemon \
             "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
-            -PADVENTOOLS_STORE_FILE=release.keystore \
-            -PADVENTOOLS_STORE_PASSWORD='${{ secrets.ANDROID_KEYSTORE_PASSWORD }}' \
-            -PADVENTOOLS_KEY_ALIAS='${{ secrets.ANDROID_KEY_ALIAS }}' \
-            -PADVENTOOLS_KEY_PASSWORD='${{ secrets.ANDROID_KEY_PASSWORD }}'
+            -PADVENTOOLS_STORE_FILE=release.keystore
 
       - name: Vérifier la signature de l'APK
         run: |
@@ -121,7 +130,7 @@ jobs:
             echo "::error::L'APK est signé avec la clé debug, la clé de release n'a pas été prise en compte."
             exit 1
           fi
-          mv "$APK" "adventools_v${{ inputs.version }}.apk"
+          mv "$APK" "adventools_v$RELEASE_VERSION.apk"
 
       - name: Nettoyer la clé
         if: always()
@@ -138,8 +147,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "V${{ inputs.version }}" \
-            "adventools_v${{ inputs.version }}.apk" \
-            --title "Adventools_v${{ inputs.version }}" \
+          gh release create "V$RELEASE_VERSION" \
+            "adventools_v$RELEASE_VERSION.apk" \
+            --title "Adventools_v$RELEASE_VERSION" \
+            --target "$GITHUB_SHA" \
             --notes-file RELEASE_NOTES.md \
             ${{ inputs.prerelease && '--prerelease' || '' }}

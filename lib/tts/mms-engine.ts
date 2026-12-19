@@ -90,7 +90,10 @@ export async function synthesizeMms(
   rate = 1,
 ): Promise<{ pcm: Float32Array; sampleRate: number } | null> {
   const { session, vocab, sampleRate } = await load(voiceId);
-  let text = sentence.trim();
+  let text = sentence.trim().normalize('NFC');
+  // Variantes orthographiques absentes des vocabulaires de ces modèles.
+  if (voiceId === 'mms-ro') text = text.replace(/[Țț]/g, 'ţ').replace(/[Şş]/g, 'ș');
+  if (voiceId === 'mms-ru') text = text.replace(/[Ёё]/g, 'е');
   if (!text) return null;
   // Voix malgache MMS : les chiffres, dates et montants sont lus en mots
   // malgaches (comme pour MG-Voca), sinon la voix bute dessus.
@@ -102,7 +105,7 @@ export async function synthesizeMms(
     }
   }
 
-  let ids = encode(text, vocab);
+  const ids = encode(text, vocab);
   if (!ids.length) return null;
 
   // Trop long : on coupe à l'espace le plus proche du milieu, puis on relit.
@@ -123,14 +126,13 @@ export async function synthesizeMms(
     return { pcm: both, sampleRate: a.sampleRate };
   }
 
-  ids = encode(text, vocab);
-  if (!ids.length) return null;
-
+  // Certains exports proposent aussi un spectrogramme volumineux.
+  const output = session.outputNames.includes('waveform') ? 'waveform' : session.outputNames[0];
   const out = await session.run({
     input_ids: i64(ids),
     attention_mask: i64(ids.map(() => 1)),
-  });
-  let pcm = (out.waveform ?? out[session.outputNames[0]])?.data as Float32Array | undefined;
+  }, [output]);
+  let pcm = out[output]?.data as Float32Array | undefined;
   if (!pcm || !pcm.length) return null;
 
   // Retire un éventuel silence aux bords (léger, pour ne pas couper les mots).
