@@ -40,14 +40,23 @@ function pinStore() {
   const api = load('note-pin', {
     'react-native': { Platform: { OS: 'android' } },
     '@react-native-async-storage/async-storage': { default: {
-      getItem: async () => state.legacy,
-      removeItem: async () => { state.legacy = null; },
+      getItem: async () => {
+        if (state.legacyReadError) throw new Error('legacy unavailable');
+        return state.legacy;
+      },
+      removeItem: async () => {
+        if (state.cleanupError) throw new Error('cleanup failed');
+        state.legacy = null;
+      },
     } },
     'expo-secure-store': {
-      getItemAsync: async () => state.current,
+      getItemAsync: async () => {
+        if (state.readError) throw new Error('read failed');
+        return state.current;
+      },
       setItemAsync: async (_, pin) => {
         if (state.fail) throw new Error('storage unavailable');
-        state.current = pin;
+        if (!state.ignoreWrite) state.current = pin;
       },
     },
   });
@@ -55,21 +64,50 @@ function pinStore() {
 }
 
 test('PIN migration, eight digits, stale updates and invalid input', async () => {
-  const { state, changeNotePin, readNotePin } = pinStore();
+  const { state, changeNotePin, readNotePin, verifyNotePin } = pinStore();
   assert.equal(await readNotePin(), '1234');
+  assert.equal(state.legacy, '1234');
+  assert.equal(await verifyNotePin('4321'), 'wrong');
+  assert.equal(state.current, null);
+  assert.equal(await verifyNotePin('1234'), 'ok');
   assert.equal(state.legacy, null);
   assert.equal(await changeNotePin('1234', '12a4'), false);
   assert.deepEqual(await Promise.all([changeNotePin('1234', '12345678'), changeNotePin('1234', '1111')]), [true, false]);
   assert.equal(await readNotePin(), '12345678');
 });
 
-test('legacy PIN remains recoverable if secure storage is unavailable', async () => {
-  const { state, readNotePin } = pinStore();
-  state.fail = true;
-  await assert.rejects(readNotePin());
+test('a valid legacy PIN still works if migration fails, without losing the original', async () => {
+  for (const failure of ['fail', 'ignoreWrite', 'cleanupError']) {
+    const { state, verifyNotePin } = pinStore();
+    state[failure] = true;
+    assert.equal(await verifyNotePin('1234'), 'ok');
+    assert.equal(state.legacy, '1234');
+    state[failure] = false;
+    assert.equal(await verifyNotePin('1234'), 'ok');
+    assert.equal(state.current, '1234');
+    assert.equal(state.legacy, null);
+  }
+});
+
+test('a stale legacy PIN cannot replace a secure PIN or bypass a read error', async () => {
+  const { state, verifyNotePin } = pinStore();
+  state.current = '00123456';
+  assert.equal(await verifyNotePin('1234'), 'wrong');
+  state.legacyReadError = true;
+  assert.equal(await verifyNotePin('00123456'), 'ok');
+  state.readError = true;
+  state.legacyReadError = false;
+  assert.equal(await verifyNotePin('1234'), 'unavailable');
+  assert.equal(state.current, '00123456');
   assert.equal(state.legacy, '1234');
-  state.fail = false;
-  assert.equal(await readNotePin(), '1234');
+});
+
+test('missing and unreadable PIN records are different from an incorrect code', async () => {
+  const { state, verifyNotePin } = pinStore();
+  state.legacy = null;
+  assert.equal(await verifyNotePin('1234'), 'missing');
+  state.legacyReadError = true;
+  assert.equal(await verifyNotePin('1234'), 'unavailable');
 });
 
 test('SQLite rollback, shared attachments and folder updates', { skip: Number(process.versions.node.split('.')[0]) < 22 }, async () => {
@@ -88,18 +126,27 @@ test('SQLite rollback, shared attachments and folder updates', { skip: Number(pr
   };
   let sequence = 0;
   const deleted = [];
+  let unreadable = false;
   const storage = load('user-storage', {
     'expo-sqlite': {},
     './database': { loadDatabase: async () => adapter },
     '@react-native-async-storage/async-storage': {},
     'expo-file-system/legacy': { documentDirectory: 'docs/', deleteAsync: async uri => deleted.push(uri) },
-    './security': { encryptData: s => s, decryptData: s => s },
+    './security': { encryptData: s => s, decryptData: s => unreadable ? '' : s },
     './utils': { uniqueId: () => String(sequence++) },
   });
   const image = 'docs/adventools_notes/image_1_2.jpg';
   const note = { id: 'one', title: 'A', content: 'text', folder: 'A', attachments: { images: [image, 'docs/other'] } };
   await storage.saveFolders(['A']);
   await Promise.all([storage.saveNote(note), storage.saveNote({ ...note, id: 'two' })]);
+  unreadable = true;
+  const protectedNote = (await storage.getAllNotes())[0];
+  assert.equal(protectedNote.contentUnavailable, true);
+  await assert.rejects(storage.saveNote(protectedNote), /unavailable/);
+  await assert.rejects(storage.exportAllData(['notes']), /unavailable/);
+  await assert.rejects(storage.importData({ data: { notes: [note] } }), /unavailable/);
+  unreadable = false;
+  assert.equal((await storage.getAllNotes())[0].content, 'text');
   await storage.saveHistory({ type: 'note', title: 'A', subtitle: 'Note', timestamp: 1, params: { id: 'one' } });
   assert.equal((await storage.getHistory()).length, 1);
   await storage.saveNote({ ...note, isLocked: true });

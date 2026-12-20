@@ -14,23 +14,58 @@ function serialized<T>(work: () => Promise<T>): Promise<T> {
 
 async function loadPin() {
   if (Platform.OS === 'web') return AsyncStorage.getItem(key);
+  // Une erreur de lecture n'est pas une absence de code. Ne jamais essayer
+  // une ancienne valeur quand le stockage sécurisé ne répond pas.
   const current = await SecureStore.getItemAsync(key);
-  const legacy = await AsyncStorage.getItem(key);
-  if (legacy) {
-    if (!current) await SecureStore.setItemAsync(key, legacy);
-    await AsyncStorage.removeItem(key);
+  if (current !== null) {
+    if (!current) throw new Error('Invalid PIN record');
+    return current;
   }
-  return current || legacy;
+  return AsyncStorage.getItem(key);
+}
+
+async function storeAndCheck(pin: string) {
+  await SecureStore.setItemAsync(key, pin);
+  if (await SecureStore.getItemAsync(key) !== pin) throw new Error('PIN write not confirmed');
 }
 
 export const readNotePin = () => serialized(loadPin);
+
+export type PinResult = 'ok' | 'wrong' | 'missing' | 'unavailable';
+
+export function verifyNotePin(input: string): Promise<PinResult> {
+  return serialized<PinResult>(async () => {
+    const pin = await loadPin();
+    if (!pin) return 'missing';
+    if (input !== pin) return 'wrong';
+    if (Platform.OS !== 'web') {
+      // Ne tenter la migration qu'après vérification. Une erreur d'écriture
+      // ne doit pas invalider un PIN déjà vérifié ni effacer l'original.
+      try {
+        const legacy = await AsyncStorage.getItem(key);
+        if (legacy === pin) {
+          const current = await SecureStore.getItemAsync(key);
+          if (current === null) await storeAndCheck(pin);
+          else if (current !== pin) return 'unavailable';
+          await AsyncStorage.removeItem(key);
+        }
+      } catch {
+        // On réessaiera à la prochaine ouverture.
+      }
+    }
+    return 'ok';
+  }).catch(() => 'unavailable' as const);
+}
 
 export function changeNotePin(previous: string, next: string) {
   return serialized(async () => {
     const current = await loadPin();
     if ((current || '') !== previous || !/^\d{4,8}$/.test(next)) return false;
     if (Platform.OS === 'web') await AsyncStorage.setItem(key, next);
-    else await SecureStore.setItemAsync(key, next);
+    else {
+      await storeAndCheck(next);
+      await AsyncStorage.removeItem(key).catch(() => {});
+    }
     return true;
   });
 }

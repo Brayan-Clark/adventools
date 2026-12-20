@@ -131,6 +131,10 @@ export interface TranslationSchema {
   note_lock: string;
   note_unlock: string;
   note_files: string;
+  note_pin_wrong: string;
+  note_pin_missing: string;
+  note_pin_unavailable: string;
+  note_unreadable: string;
   note_pin_error: string;
   search_note_placeholder: string;
   all_notes: string;

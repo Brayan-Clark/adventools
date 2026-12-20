@@ -1,4 +1,4 @@
-import { readNotePin, changeNotePin } from '@/lib/note-pin';
+import { readNotePin, changeNotePin, verifyNotePin } from '@/lib/note-pin';
 import { canReadTogether, escapePrintText, journalEntries } from '@/lib/note-list';
 import { BIBLE_REGEX, fetchVerseContent } from '@/lib/bible';
 import { useTranslation } from '@/lib/i18n';
@@ -200,6 +200,7 @@ interface Note {
     };
     isPinned?: boolean;
     isLocked?: boolean;
+    contentUnavailable?: boolean;
     isTrash?: boolean;
     deletedAt?: number;
 }
@@ -785,6 +786,9 @@ export default function Notes() {
                     setPinInput("");
                     setIsPinCodeModalVisible(true);
                     router.setParams({ id: undefined });
+                } else if (note.contentUnavailable) {
+                    Alert.alert(t('notes'), t('note_unreadable'));
+                    router.setParams({ id: undefined });
                 } else {
                     setEditingNote(note);
                     setIsPreviewMode(true);
@@ -870,12 +874,6 @@ export default function Notes() {
         }
     }, [detectedVerse?.book, detectedVerse?.chapter, detectedVerse?.verses]);
 
-    const saveAllNotes = async (updatedNotes: Note[]) => {
-        try {
-            setNotes(updatedNotes);
-        } catch (e) { console.error(e); }
-    };
-
     const updateCurrentNoteState = (partialNote: Partial<Note>) => {
         setEditingNote(prev => prev ? ({ ...prev, ...partialNote }) : null);
     };
@@ -896,7 +894,9 @@ export default function Notes() {
     };
 
     const handleSaveNote = async () => {
-        if (!editingNote) return;
+        // Seule une sauvegarde réussie remplace la version du journal.
+        // La simple consultation d'une note ne doit pas réécrire son contenu.
+        if (!editingNote || notes.includes(editingNote)) return;
 
         // Seuls les nouveaux brouillons vides sont ignorés.
         const isEmpty = !editingNote.title.trim() && 
@@ -1057,7 +1057,9 @@ export default function Notes() {
         }
     };
 
+    const pinRequest = useRef(0);
     const cancelPin = () => {
+        pinRequest.current++;
         setIsPinCodeModalVisible(false);
         setIsSettingPinCode(false);
         setPinInput('');
@@ -1081,38 +1083,40 @@ export default function Notes() {
             setIsPinCodeModalVisible(false);
             updateCurrentNoteState({ isLocked: true });
             setAlertConfig({ visible: true, title: "Code PIN configuré", message: "Votre code PIN a été enregistré avec succès et la note a été verrouillée.", type: 'success' });
-        } else if (lockedNoteToUnlock) {
-            if (pinInput === await readNotePin().catch(() => null)) {
-                const note = lockedNoteToUnlock;
-                setLockedNoteToUnlock(null);
-                setIsPinCodeModalVisible(false);
-                setEditingNote(note);
-                setIsPreviewMode(true);
-                addToHistory(note);
-            } else {
-                Alert.alert(t('notes'), t('note_pin_error'));
-                setPinInput("");
+            setPinInput('');
+            return;
+        }
+
+        const request = ++pinRequest.current;
+        const result = await verifyNotePin(pinInput);
+        if (request !== pinRequest.current) return;
+        if (result !== 'ok') {
+            Alert.alert(t('notes'), t(result === 'wrong' ? 'note_pin_wrong' :
+                result === 'missing' ? 'note_pin_missing' : 'note_pin_unavailable'));
+            setPinInput('');
+            return;
+        }
+        cancelPin();
+        if (lockedNoteToUnlock) {
+            if (lockedNoteToUnlock.contentUnavailable) {
+                Alert.alert(t('notes'), t('note_unreadable'));
+                return;
             }
+            setEditingNote(lockedNoteToUnlock);
+            setIsPreviewMode(true);
         } else if (lockedNoteToDelete) {
-            if (pinInput === await readNotePin().catch(() => null)) {
-                const target = lockedNoteToDelete;
-                setLockedNoteToDelete(null);
-                setIsPinCodeModalVisible(false);
-                if ((target as any).id === '__empty_trash__') {
-                    const trashNotes = notes.filter(n => n.isTrash);
-                    for (const note of trashNotes) {
-                        await deleteNoteFromDb(note.id);
-                        await AsyncStorage.removeItem(`@note_bg_style_${note.id}`);
-                        await AsyncStorage.removeItem(`@note_text_style_${note.id}`);
-                    }
-                    setNotes(prev => prev.filter(n => !n.isTrash));
-                    setAlertConfig({ visible: true, title: "Corbeille vidée", message: "Toutes les notes ont été purgées.", type: 'success' });
-                } else {
-                    performDeleteNote(target);
+            const target = lockedNoteToDelete;
+            if ((target as any).id === '__empty_trash__') {
+                const trashNotes = notes.filter(n => n.isTrash);
+                for (const note of trashNotes) {
+                    await deleteNoteFromDb(note.id);
+                    await AsyncStorage.removeItem(`@note_bg_style_${note.id}`);
+                    await AsyncStorage.removeItem(`@note_text_style_${note.id}`);
                 }
+                setNotes(prev => prev.filter(n => !n.isTrash));
+                setAlertConfig({ visible: true, title: "Corbeille vidée", message: "Toutes les notes ont été purgées.", type: 'success' });
             } else {
-                Alert.alert(t('notes'), t('note_pin_error'));
-                setPinInput("");
+                performDeleteNote(target);
             }
         }
     };
@@ -1144,6 +1148,8 @@ export default function Notes() {
             setLockedNoteToUnlock(n);
             setPinInput("");
             setIsPinCodeModalVisible(true);
+        } else if (n.contentUnavailable) {
+            Alert.alert(t('notes'), t('note_unreadable'));
         } else {
             setEditingNote(n);
             setIsPreviewMode(true);
@@ -1279,9 +1285,6 @@ export default function Notes() {
 
                 const updatedNote = { ...editingNote, attachments: updatedAttachments };
                 setEditingNote(updatedNote);
-
-                const updatedNotesList = notes.map(n => n.id === updatedNote.id ? updatedNote : n);
-                await saveAllNotes(updatedNotesList.find(n => n.id === updatedNote.id) ? updatedNotesList : [updatedNote, ...notes]);
             }
         } catch (e) {
             console.error(e);
@@ -1327,8 +1330,6 @@ export default function Notes() {
                     const updatedAttachments = { ...editingNote.attachments, voice: [...(editingNote.attachments?.voice || []), { uri: pUri, duration: recordDuration }] };
                     const updatedNote = { ...editingNote, attachments: updatedAttachments };
                     setEditingNote(updatedNote);
-                    const updatedNotesList = notes.map(n => n.id === updatedNote.id ? updatedNote : n);
-                    await saveAllNotes(updatedNotesList.find(n => n.id === updatedNote.id) ? updatedNotesList : [updatedNote, ...notes]);
                 }
             }
         } catch (e) { console.error("Stop Recording Error", e); } finally {
@@ -2439,7 +2440,7 @@ export default function Notes() {
                                     {row.map(num => (
                                         <TouchableOpacity 
                                             key={num} 
-                                            onPress={() => pinInput.length < 8 && setPinInput(prev => prev + num)}
+                                            onPress={() => setPinInput(prev => prev.length < 8 ? prev + num : prev)}
                                             className="flex-1 h-16 bg-white/5 rounded-2xl items-center justify-center active:bg-white/10"
                                         >
                                             <Text className="text-white text-xl font-bold">{num}</Text>
@@ -2455,7 +2456,7 @@ export default function Notes() {
                                     <Text className="text-slate-500 font-bold text-sm">Annuler</Text>
                                 </TouchableOpacity>
                                 <TouchableOpacity 
-                                    onPress={() => pinInput.length < 8 && setPinInput(prev => prev + "0")}
+                                    onPress={() => setPinInput(prev => prev.length < 8 ? prev + '0' : prev)}
                                     className="flex-1 h-16 bg-white/5 rounded-2xl items-center justify-center active:bg-white/10"
                                 >
                                     <Text className="text-white text-xl font-bold">0</Text>

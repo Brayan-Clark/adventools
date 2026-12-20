@@ -2,6 +2,17 @@
 
 Toutes les modifications notables apportées à ce projet seront documentées dans ce fichier.
 
+## [1.3.11] - 2026-12-20
+
+### Notes verrouillées
+- Un code PIN valide reste utilisable si son transfert vers le stockage sécurisé échoue. Le journal vérifie le code avant le transfert et relit la copie avant de retirer l’ancienne valeur.
+- Le journal distingue un code incorrect, un code absent et une erreur de lecture du stockage.
+- La consultation seule ne réécrit plus la note. Si son contenu est illisible, l’application empêche son remplacement par du texte vide lors de l’enregistrement, de la sauvegarde ou de la restauration.
+
+**Installation** — Mettez à jour l’application existante en conservant ses données. Ne la désinstallez pas et ne réinitialisez pas le PIN.
+
+---
+
 ## [1.3.10] - 2026-12-19
 
 ### Lecture à voix haute

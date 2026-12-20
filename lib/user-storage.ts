@@ -167,6 +167,7 @@ export async function getAllNotes() {
             ...note,
             title: note.title || '',
             content: content || '',
+            contentUnavailable: !!note.content && !content,
             folder: note.folder_id, // US-22: Map DB column to property
             isPinned: !!note.is_pinned,
             isLocked: !!note.is_locked,
@@ -209,6 +210,7 @@ export function saveNote(note: any) {
 }
 
 async function persistNote(note: any) {
+    if (note.contentUnavailable) throw new Error('Note content unavailable');
     const database = await initUserStorage();
     const noteId = note.id || uniqueId();
     const noteType = note.type || 'text';
@@ -388,6 +390,13 @@ export async function clearHistory() {
 }
 
 // --- BACKUP & RESTORE ---
+function readableNoteContent(content: string) {
+    if (!content) return content;
+    const result = decryptData(content);
+    if (!result) throw new Error('Note content unavailable');
+    return result;
+}
+
 export async function exportAllData(categories?: string[]) {
     const database = await initUserStorage();
     const data: any = {};
@@ -409,7 +418,7 @@ export async function exportAllData(categories?: string[]) {
         const noteRows: any[] = await database.getAllAsync('SELECT * FROM notes');
         data.notes = noteRows.map((n: any) => ({
             ...n,
-            content: n.content ? decryptData(n.content) : n.content,
+            content: readableNoteContent(n.content),
         }));
         data.attachments = await database.getAllAsync('SELECT * FROM attachments');
     }
@@ -501,7 +510,7 @@ export async function importData(backup: any) {
                 // decryptData() yields plaintext whether the backup holds plaintext
                 // (new portable backups) or an encrypted blob (older backups), then
                 // we encrypt with THIS device's key. Idempotent for both formats.
-                const content = n.content ? encryptData(decryptData(n.content)) : n.content;
+                const content = n.content ? encryptData(readableNoteContent(n.content)) : n.content;
                 await database.runAsync(
                     'INSERT OR REPLACE INTO notes (id, type, title, content, color, folder_id, date, is_pinned, is_locked, is_trash, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                     [n.id, n.type, n.title, content, n.color, n.folder_id, n.date,
