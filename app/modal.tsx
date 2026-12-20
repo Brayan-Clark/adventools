@@ -1,4 +1,5 @@
-import { readNotePin, changeNotePin } from '@/lib/note-pin';
+import NotePinForm from '@/components/notes/NotePinForm';
+import { readNotePin } from '@/lib/note-pin';
 import { exportAllAppData, importAllAppData, readBackupFile } from '@/lib/backup-utils';
 import { performUpdateCheck } from '@/lib/updater';
 import { getAvailableBibles } from '@/lib/bible';
@@ -187,10 +188,7 @@ export default function Settings() {
   };
 
   // Security
-  const [isPinModalVisible, setIsPinModalVisible] = useState(false);
-  const [existingPin, setExistingPin] = useState<string | null>(null);
-  const [oldPinInput, setOldPinInput] = useState('');
-  const [newPinInput, setNewPinInput] = useState('');
+  const [pinForm, setPinForm] = useState<{ hasPin: boolean } | null>(null);
 
   const openEDSModal = async () => {
     setIsEDSModalVisible(true);
@@ -365,25 +363,6 @@ export default function Settings() {
         showToast(t('history_cleared'), 'success');
       },
     });
-  };
-
-  const handleChangePin = async () => {
-    if (existingPin && oldPinInput !== existingPin) {
-      showToast("L'ancien code PIN est incorrect.", 'error');
-      return;
-    }
-    if (/^\d{4,8}$/.test(newPinInput)) {
-      if (!(await changeNotePin(oldPinInput, newPinInput).catch(() => false))) {
-        showToast(t('note_pin_error'), 'error');
-        return;
-      }
-      setNewPinInput('');
-      setOldPinInput('');
-      setIsPinModalVisible(false);
-      showToast("Le code PIN de vos notes a été modifié avec succès.", 'success');
-    } else {
-      showToast("Le code PIN doit contenir au moins 4 caractères.", 'error');
-    }
   };
 
   const handleStartImport = async () => {
@@ -721,10 +700,7 @@ export default function Settings() {
                       showToast(t('note_pin_error'), 'error');
                       return;
                     }
-                    setExistingPin(pin);
-                    setOldPinInput('');
-                    setNewPinInput('');
-                    setIsPinModalVisible(true);
+                    setPinForm({ hasPin: !!pin });
                   }}
                   isLast
                 />
@@ -1284,55 +1260,16 @@ export default function Settings() {
         </View>
       </Modal>
 
-      {/* PIN Modification Modal */}
-      <Modal visible={isPinModalVisible} transparent animationType="fade" statusBarTranslucent={true}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 40} className="flex-1">
-          <View className="flex-1 bg-black/60 justify-center px-6">
-            <View className="bg-slate-900 border border-slate-800 rounded-[32px] p-6">
-              <Text className="text-white font-bold text-lg mb-2" style={{ fontFamily: 'Lexend_700Bold' }}>Code PIN des notes</Text>
-              <Text className="text-slate-500 text-xs mb-4">Ce code unique protège toutes vos notes verrouillées.</Text>
-              {existingPin ? (
-                <View className="mb-4">
-                  <Text className="text-slate-400 text-xs mb-2">Ancien code PIN :</Text>
-                  <TextInput
-                    className="bg-slate-800 border border-slate-700 p-4 rounded-2xl text-white font-bold tracking-widest text-center text-xl"
-                    value={oldPinInput}
-                    onChangeText={setOldPinInput}
-                    placeholder="Ancien PIN"
-                    placeholderTextColor="#64748b"
-                    keyboardType="numeric"
-                    secureTextEntry
-                    maxLength={8}
-                    autoFocus
-                  />
-                </View>
-              ) : null}
-              <View className="mb-6">
-                <Text className="text-slate-400 text-xs mb-2">Nouveau code PIN :</Text>
-                <TextInput
-                  className="bg-slate-800 border border-slate-700 p-4 rounded-2xl text-white font-bold tracking-widest text-center text-xl"
-                  value={newPinInput}
-                  onChangeText={setNewPinInput}
-                  placeholder="Nouveau PIN"
-                  placeholderTextColor="#64748b"
-                  keyboardType="numeric"
-                  secureTextEntry
-                  maxLength={8}
-                  autoFocus={!existingPin}
-                />
-              </View>
-              <View className="flex-row gap-3">
-                <TouchableOpacity onPress={() => setIsPinModalVisible(false)} className="flex-1 p-4 rounded-2xl border border-slate-700 items-center">
-                  <Text className="text-slate-400 font-medium">{t('cancel')}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity onPress={handleChangePin} className="flex-1 p-4 rounded-2xl bg-amber-500 items-center">
-                  <Text className="text-white font-bold">{t('save')}</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      {pinForm && (
+        <NotePinForm
+          hasPin={pinForm.hasPin}
+          onCancel={() => setPinForm(null)}
+          onSaved={() => {
+            setPinForm(null);
+            showToast(t('note_pin_saved'), 'success');
+          }}
+        />
+      )}
 
       {/* Lead Time Modal */}
       <Modal visible={isLeadTimeModalVisible} transparent animationType="slide" statusBarTranslucent={true}>

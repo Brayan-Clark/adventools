@@ -57,10 +57,11 @@ export function verifyNotePin(input: string): Promise<PinResult> {
   }).catch(() => 'unavailable' as const);
 }
 
-export function changeNotePin(previous: string, next: string) {
+export function changeNotePin(previous: string, next: string, confirmation: string) {
+  if (next !== confirmation || !/^\d{4,8}$/.test(next)) return Promise.resolve(false);
   return serialized(async () => {
     const current = await loadPin();
-    if ((current || '') !== previous || !/^\d{4,8}$/.test(next)) return false;
+    if ((current || '') !== previous) return false;
     if (Platform.OS === 'web') await AsyncStorage.setItem(key, next);
     else {
       await storeAndCheck(next);

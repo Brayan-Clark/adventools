@@ -5,6 +5,7 @@ Toutes les modifications notables apportées à ce projet seront documentées da
 ## [1.3.11] - 2026-12-20
 
 ### Notes verrouillées
+- Lors de la création ou de la modification du PIN, le journal et les paramètres demandent de saisir le nouveau code deux fois. En cas de différence, le code actuel reste inchangé.
 - Un code PIN valide reste utilisable si son transfert vers le stockage sécurisé échoue. Le journal vérifie le code avant le transfert et relit la copie avant de retirer l’ancienne valeur.
 - Le journal distingue un code incorrect, un code absent et une erreur de lecture du stockage.
 - La consultation seule ne réécrit plus la note. Si son contenu est illisible, l’application empêche son remplacement par du texte vide lors de l’enregistrement, de la sauvegarde ou de la restauration.

@@ -1,4 +1,5 @@
-import { readNotePin, changeNotePin, verifyNotePin } from '@/lib/note-pin';
+import NotePinForm from '@/components/notes/NotePinForm';
+import { readNotePin, verifyNotePin } from '@/lib/note-pin';
 import { canReadTogether, escapePrintText, journalEntries } from '@/lib/note-list';
 import { BIBLE_REGEX, fetchVerseContent } from '@/lib/bible';
 import { useTranslation } from '@/lib/i18n';
@@ -398,15 +399,12 @@ export default function Notes() {
     const [search, setSearch] = useState("");
 
     // Premium Lock / Pin / Trash States
-    const [pinCode, setPinCode] = useState<string>("");
+    const [hasPin, setHasPin] = useState(false);
     const [isPinCodeModalVisible, setIsPinCodeModalVisible] = useState(false);
     const [lockedNoteToUnlock, setLockedNoteToUnlock] = useState<Note | null>(null);
     const [lockedNoteToDelete, setLockedNoteToDelete] = useState<Note | null>(null);
-    const [isChangePinModalVisible, setIsChangePinModalVisible] = useState(false);
-    const [changePinOldInput, setChangePinOldInput] = useState("");
-    const [changePinNewInput, setChangePinNewInput] = useState("");
+    const [pinForm, setPinForm] = useState<'lock' | 'settings' | null>(null);
     const [pinInput, setPinInput] = useState<string>("");
-    const [isSettingPinCode, setIsSettingPinCode] = useState(false);
 
     const [editingNote, setEditingNote] = useState<Note | null>(null);
     const [showReadSheet, setShowReadSheet] = useState(false);
@@ -846,7 +844,7 @@ export default function Notes() {
             setNotes(notesWithBg);
             setFolders(savedFolders);
             const savedPin = await readNotePin();
-            setPinCode(savedPin || '');
+            setHasPin(!!savedPin);
         } catch (e) { console.error(e); }
     };
 
@@ -938,6 +936,21 @@ export default function Notes() {
     };
 
 
+    const openPinForm = async (purpose: 'lock' | 'settings') => {
+        try {
+            const configured = !!(await readNotePin());
+            setHasPin(configured);
+            if (purpose === 'lock' && configured) {
+                updateCurrentNoteState({ isLocked: true });
+                setAlertConfig({ visible: true, title: t('note_locked'), message: t('note_pin_required'), type: 'success' });
+            } else {
+                setPinForm(purpose);
+            }
+        } catch {
+            Alert.alert(t('notes'), t('note_pin_unavailable'));
+        }
+    };
+
     const handleToggleLock = async () => {
         if (!editingNote) return;
         
@@ -945,14 +958,7 @@ export default function Notes() {
             updateCurrentNoteState({ isLocked: false });
             setAlertConfig({ visible: true, title: "Note déverrouillée", message: "Le code PIN ne sera plus demandé pour cette note.", type: 'success' });
         } else {
-            if (!pinCode) {
-                setIsSettingPinCode(true);
-                setPinInput("");
-                setIsPinCodeModalVisible(true);
-            } else {
-                updateCurrentNoteState({ isLocked: true });
-                setAlertConfig({ visible: true, title: "Note verrouillée", message: "Le code PIN sera demandé pour ouvrir cette note.", type: 'success' });
-            }
+            await openPinForm('lock');
         }
     };
 
@@ -1061,7 +1067,6 @@ export default function Notes() {
     const cancelPin = () => {
         pinRequest.current++;
         setIsPinCodeModalVisible(false);
-        setIsSettingPinCode(false);
         setPinInput('');
         setLockedNoteToUnlock(null);
         setLockedNoteToDelete(null);
@@ -1070,20 +1075,6 @@ export default function Notes() {
     const handleSubmitPin = async () => {
         if (pinInput.length < 4) {
             setAlertConfig({ visible: true, title: "Code trop court", message: "Le code PIN doit comporter au moins 4 chiffres.", type: 'error' });
-            return;
-        }
-
-        if (isSettingPinCode) {
-            if (!(await changeNotePin('', pinInput).catch(() => false))) {
-                Alert.alert(t('notes'), t('note_pin_error'));
-                return;
-            }
-            setPinCode(pinInput);
-            setIsSettingPinCode(false);
-            setIsPinCodeModalVisible(false);
-            updateCurrentNoteState({ isLocked: true });
-            setAlertConfig({ visible: true, title: "Code PIN configuré", message: "Votre code PIN a été enregistré avec succès et la note a été verrouillée.", type: 'success' });
-            setPinInput('');
             return;
         }
 
@@ -1528,8 +1519,8 @@ export default function Notes() {
                             <TouchableOpacity accessibilityLabel={t('note_stats')} onPress={() => setStatsOpen(v => !v)} className="w-11 h-11 items-center justify-center">
                                 <ChartNoAxesColumn size={20} color={statsOpen ? '#60a5fa' : '#94a3b8'} />
                             </TouchableOpacity>
-                            <TouchableOpacity accessibilityLabel="PIN" onPress={() => { setChangePinOldInput(''); setChangePinNewInput(''); setIsChangePinModalVisible(true); }} className="w-11 h-11 items-center justify-center">
-                                <Lock size={18} color={pinCode ? '#f59e0b' : '#94a3b8'} />
+                            <TouchableOpacity accessibilityLabel="PIN" onPress={() => openPinForm('settings')} className="w-11 h-11 items-center justify-center">
+                                <Lock size={18} color={hasPin ? '#f59e0b' : '#94a3b8'} />
                             </TouchableOpacity>
                             <TouchableOpacity accessibilityLabel={t('search_note_placeholder')} onPress={() => { setSearchOpen(true); setStatsOpen(false); }} className="w-11 h-11 items-center justify-center">
                                 <Search size={20} color="#cbd5e1" />
@@ -2410,12 +2401,10 @@ export default function Notes() {
                             <Lock size={28} color="#f59e0b" />
                         </View>
                         <Text className="text-white text-xl font-bold text-center mb-2" style={{ fontFamily: 'Lexend_700Bold' }}>
-                            {isSettingPinCode ? "Créer un Code PIN" : "Note Verrouillée"}
+                            {t('note_locked')}
                         </Text>
                         <Text className="text-slate-400 text-xs text-center mb-8 px-4">
-                            {isSettingPinCode 
-                                ? "Définissez un code de 4 à 8 chiffres pour protéger vos réflexions." 
-                                : "Saisissez votre code PIN de sécurité pour déverrouiller cette note."}
+                            {t('note_pin_required')}
                         </Text>
 
                         {/* PIN dots */}
@@ -2482,80 +2471,18 @@ export default function Notes() {
                 </View>
             </Modal>
 
-            {/* Change PIN Modal */}
-            <Modal visible={isChangePinModalVisible} transparent animationType="fade" statusBarTranslucent={true}>
-                <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} className="flex-1">
-                    <View className="flex-1 bg-black/60 justify-center px-6">
-                        <View className="bg-[#1c2128] border border-white/10 rounded-[32px] p-6 shadow-2xl">
-                            <Text className="text-white font-bold text-lg mb-2" style={{ fontFamily: 'Lexend_700Bold' }}>Sécurité du Journal</Text>
-                            <Text className="text-slate-400 text-xs mb-6">Ce code unique protège vos notes verrouillées.</Text>
-                            
-                            {pinCode ? (
-                                <View className="mb-4">
-                                    <Text className="text-slate-400 text-xs mb-2">Ancien code PIN :</Text>
-                                    <TextInput
-                                        className="bg-white/5 border border-white/10 p-4 rounded-2xl text-white font-bold tracking-widest text-center text-xl"
-                                        value={changePinOldInput}
-                                        onChangeText={setChangePinOldInput}
-                                        placeholder="Ancien PIN"
-                                        placeholderTextColor="#475569"
-                                        keyboardType="numeric"
-                                        secureTextEntry
-                                        maxLength={8}
-                                    />
-                                </View>
-                            ) : null}
-
-                            <View className="mb-6">
-                                <Text className="text-slate-400 text-xs mb-2">Nouveau code PIN :</Text>
-                                <TextInput
-                                    className="bg-white/5 border border-white/10 p-4 rounded-2xl text-white font-bold tracking-widest text-center text-xl"
-                                    value={changePinNewInput}
-                                    onChangeText={setChangePinNewInput}
-                                    placeholder="Nouveau PIN"
-                                    placeholderTextColor="#475569"
-                                    keyboardType="numeric"
-                                    secureTextEntry
-                                    maxLength={8}
-                                />
-                            </View>
-
-                            <View className="flex-row gap-3">
-                                <TouchableOpacity 
-                                    onPress={() => setIsChangePinModalVisible(false)} 
-                                    className="flex-1 p-4 rounded-2xl border border-white/10 items-center justify-center"
-                                >
-                                    <Text className="text-slate-400 font-medium">{t('cancel') || 'Annuler'}</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity 
-                                    onPress={async () => {
-                                        if (pinCode && changePinOldInput !== pinCode) {
-                                            setAlertConfig({ visible: true, title: "Erreur", message: "L'ancien code PIN est incorrect.", type: 'error' });
-                                            return;
-                                        }
-                                        if (!/^\d{4,8}$/.test(changePinNewInput)) {
-                                            setAlertConfig({ visible: true, title: "Code trop court", message: "Le code PIN doit comporter au moins 4 chiffres.", type: 'error' });
-                                            return;
-                                        }
-                                        if (!(await changeNotePin(changePinOldInput, changePinNewInput).catch(() => false))) {
-                                            Alert.alert(t('notes'), t('note_pin_error'));
-                                            return;
-                                        }
-                                        setPinCode(changePinNewInput);
-                                        setChangePinOldInput('');
-                                        setChangePinNewInput('');
-                                        setIsChangePinModalVisible(false);
-                                        setAlertConfig({ visible: true, title: "Code PIN modifié", message: "Le code PIN a été mis à jour avec succès.", type: 'success' });
-                                    }} 
-                                    className="flex-1 p-4 rounded-2xl bg-amber-500 items-center justify-center"
-                                >
-                                    <Text className="text-white font-bold">{t('save') || 'Enregistrer'}</Text>
-                                </TouchableOpacity>
-                            </View>
-                        </View>
-                    </View>
-                </KeyboardAvoidingView>
-            </Modal>
+            {pinForm && (
+                <NotePinForm
+                    hasPin={hasPin}
+                    onCancel={() => setPinForm(null)}
+                    onSaved={() => {
+                        if (pinForm === 'lock') updateCurrentNoteState({ isLocked: true });
+                        setHasPin(true);
+                        setPinForm(null);
+                        setAlertConfig({ visible: true, title: t('note_pin_title'), message: t('note_pin_saved'), type: 'success' });
+                    }}
+                />
+            )}
         </SafeAreaView>
     );
 }

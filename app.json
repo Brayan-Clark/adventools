@@ -49,7 +49,7 @@
         "USE_EXACT_ALARM",
         "RECEIVE_BOOT_COMPLETED"
       ],
-      "versionCode": 13,
+      "versionCode": 14,
       "newArchEnabled": true
     },
     "web": {

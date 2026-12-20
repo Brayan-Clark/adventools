@@ -71,9 +71,25 @@ test('PIN migration, eight digits, stale updates and invalid input', async () =>
   assert.equal(state.current, null);
   assert.equal(await verifyNotePin('1234'), 'ok');
   assert.equal(state.legacy, null);
-  assert.equal(await changeNotePin('1234', '12a4'), false);
-  assert.deepEqual(await Promise.all([changeNotePin('1234', '12345678'), changeNotePin('1234', '1111')]), [true, false]);
+  assert.equal(await changeNotePin('1234', '12a4', '12a4'), false);
+  assert.deepEqual(await Promise.all([changeNotePin('1234', '12345678', '12345678'), changeNotePin('1234', '1111', '1111')]), [true, false]);
   assert.equal(await readNotePin(), '12345678');
+});
+
+test('creation and changes require a separate matching confirmation, including leading zeros', async () => {
+  const { state, changeNotePin, verifyNotePin } = pinStore();
+  state.legacy = null;
+  for (const confirmation of [undefined, '', '1234', '001235']) {
+    assert.equal(await changeNotePin('', '001234', confirmation), false);
+    assert.equal(state.current, null);
+  }
+  assert.equal(await changeNotePin('', '001234', '001234'), true);
+  assert.equal(await changeNotePin('001234', '9876', '9875'), false);
+  assert.equal(await changeNotePin('111111', '9876', '9876'), false);
+  assert.equal(await verifyNotePin('001234'), 'ok');
+  assert.equal(await changeNotePin('001234', '9876', '9876'), true);
+  assert.equal(await verifyNotePin('9876'), 'ok');
+  assert.equal(await verifyNotePin('001234'), 'wrong');
 });
 
 test('a valid legacy PIN still works if migration fails, without losing the original', async () => {

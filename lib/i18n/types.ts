@@ -131,6 +131,14 @@ export interface TranslationSchema {
   note_lock: string;
   note_unlock: string;
   note_files: string;
+  note_pin_title: string;
+  note_pin_format: string;
+  note_pin_previous: string;
+  note_pin_new: string;
+  note_pin_confirm: string;
+  note_pin_mismatch: string;
+  note_pin_saved: string;
+  note_pin_required: string;
   note_pin_wrong: string;
   note_pin_missing: string;
   note_pin_unavailable: string;
