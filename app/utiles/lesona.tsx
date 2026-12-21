@@ -48,7 +48,7 @@ import { cleanSspmMarkdown, stripMarkdownLinks, parseDate, formatDateRange, uniq
 import { QuarterlyItemSchema, QuarterlySchema, WeeklyLessonSchema, safeValidate } from '@/lib/schemas';
 import { useToast } from '@/lib/toast-context';
 import {
-  categoryMatches,
+  fetchSsGroups,
   normalizeSsLabel,
   resolveSsCategory,
   writeCachedSsCategories,
@@ -153,8 +153,6 @@ const getShareSignature = (lang: string) => {
   }
 };
 
-const getApiBase = (lang: string) => `https://inverse.sspmadventist.org/api/v3/${lang}/ss`;
-const getAbsgBase = (lang: string) => `https://absg.sspmadventist.org/api/v3/${lang}/ss`;
 const getStorageKey = (lang: string) => `adventools_ss_data_${lang}`;
 
 
@@ -868,13 +866,17 @@ export default function LesonaSekolySabata() {
     }
   };
 
+  const indexRequest = useRef(0);
   const loadInitialData = async (force = false) => {
+    const request = ++indexRequest.current;
     setLoading(true);
     try {
       const storageKey = getStorageKey(selectedLang);
-      const lastSyncKey = `${storageKey}_last_sync`;
-      const stored = await AsyncStorage.getItem(storageKey);
-      const lastSyncStr = await AsyncStorage.getItem(lastSyncKey);
+      const lastSyncKey = `${storageKey}_classes_last_sync`;
+      const [stored, lastSyncStr] = await Promise.all([
+        AsyncStorage.getItem(storageKey), AsyncStorage.getItem(lastSyncKey),
+      ]);
+      if (request !== indexRequest.current) return;
 
       let shouldSync = true;
       if (stored) {
@@ -907,40 +909,30 @@ export default function LesonaSekolySabata() {
       }
 
       if (shouldSync) {
-        // Fetch fresh with cache busting. Both hosts mirror the same payload for
-        // every language, so the second one is only a fallback.
-        const bust = Date.now();
-        let response = await fetch(`${getApiBase(selectedLang)}/index.json?t=${bust}`).catch(() => null);
-        if (!response || !response.ok) {
-          response = await fetch(`${getAbsgBase(selectedLang)}/index.json?t=${bust}`).catch(() => null);
-        }
+        const groups = await fetchSsGroups(selectedLang);
+        if (request !== indexRequest.current) return;
         let items: QuarterlyItem[] = [];
         const groupTitles: string[] = [];
 
-        if (response && response.ok) {
-          const data = await response.json();
-          if (data && data.groups) {
-            data.groups.forEach((group: any) => {
-              const groupTitle = typeof group?.title === 'string' ? group.title.trim() : "";
-              if (groupTitle && !groupTitles.includes(groupTitle)) {
-                groupTitles.push(groupTitle);
-              }
-              if (group.resources) {
-                group.resources.forEach((res: any) => {
-                  const validated = QuarterlyItemSchema.safeParse({
-                    ...res,
-                    groupTitle
-                  });
-                  if (validated.success) {
-                    items.push(validated.data);
-                  } else {
-                    console.warn("[Zod] QuarterlyItem validation failed:", validated.error.format());
-                  }
-                });
+        groups.forEach((group: any) => {
+          const groupTitle = typeof group?.title === 'string' ? group.title.trim() : "";
+          if (groupTitle && !groupTitles.includes(groupTitle)) {
+            groupTitles.push(groupTitle);
+          }
+          if (group.resources) {
+            group.resources.forEach((res: any) => {
+              const validated = QuarterlyItemSchema.safeParse({
+                ...res,
+                groupTitle
+              });
+              if (validated.success) {
+                items.push(validated.data);
+              } else {
+                console.warn("[Zod] QuarterlyItem validation failed:", validated.error.format());
               }
             });
           }
-        }
+        });
 
         // Keep the categories used by the settings screen in sync with the API.
         if (groupTitles.length > 0) {
@@ -953,7 +945,7 @@ export default function LesonaSekolySabata() {
           return dateB.getTime() - dateA.getTime();
         });
 
-        if (items.length > 0) {
+        if (items.length > 0 && request === indexRequest.current) {
           setQuarterlyList(items);
           await AsyncStorage.setItem(storageKey, JSON.stringify(items));
           await AsyncStorage.setItem(lastSyncKey, new Date().toISOString());
@@ -962,7 +954,7 @@ export default function LesonaSekolySabata() {
     } catch (e) {
       console.error("Error loading initial data", e);
     } finally {
-      setLoading(false);
+      if (request === indexRequest.current) setLoading(false);
     }
   };
 
@@ -1920,17 +1912,10 @@ export default function LesonaSekolySabata() {
     return Array.from(byLabel.values());
   }, [quarterlyList]);
 
-  const matchCategory = (groupTitle: string, active: string): boolean => {
-    if (!active) return true;
-    // Strict matching against the categories actually returned by the API,
-    // with support for old labels such as "Lesona Lehibe (+ 35 taona)".
-    return normalizeSsLabel(groupTitle) === normalizeSsLabel(active)
-      || categoryMatches(active, groupTitle);
-  };
-
   const filteredQuarterlies = useMemo(() => {
     if (!activeCategory) return quarterlyList;
-    return quarterlyList.filter(item => matchCategory(item.groupTitle, activeCategory));
+    const key = normalizeSsLabel(activeCategory);
+    return quarterlyList.filter(item => normalizeSsLabel(item.groupTitle) === key);
   }, [quarterlyList, activeCategory]);
 
   // Open directly on the category selected in the profile. If that old value

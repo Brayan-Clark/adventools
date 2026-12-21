@@ -2,6 +2,15 @@
 
 Toutes les modifications notables apportées à ce projet seront documentées dans ce fichier.
 
+## [1.3.12] - 2026-12-21
+
+### École du sabbat
+- « Boky Mivelatra » apparaît dans « Lesona Zatovo ». Les leçons et les réglages utilisent la classe publiée pour chaque trimestre et conservent ce classement hors ligne.
+- Le changement rapide de langue ignore les réponses tardives de la langue précédente.
+
+### Maintenance
+- Mise à jour de dépendances de lecture Markdown, de traitement des liens et de compilation Android.
+
 ## [1.3.11] - 2026-12-20
 
 ### Notes verrouillées

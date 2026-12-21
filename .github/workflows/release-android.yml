@@ -35,7 +35,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - uses: actions/setup-java@v4
@@ -79,8 +79,8 @@ jobs:
       - name: Contrôle TypeScript
         run: npx tsc --noEmit
 
-      - name: Tests des notes et de la lecture vocale
-        run: node --test scripts/tts.test.cjs scripts/notes.test.cjs
+      - name: Tests des notes, de la lecture vocale et des leçons
+        run: node --test scripts/tts.test.cjs scripts/notes.test.cjs scripts/lessons.test.cjs
 
       - name: Générer le projet natif
         run: npx expo prebuild --platform android --no-install

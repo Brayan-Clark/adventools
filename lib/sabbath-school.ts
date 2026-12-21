@@ -1,3 +1,4 @@
+import { fetchQuarterLabels, regroup } from './quarterGroups';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /**
@@ -33,7 +34,7 @@ export const getSsCategoryCacheKey = (lang: string) => `${CATEGORY_CACHE_PREFIX}
  * rather than showing labels that do not exist in that language.
  */
 export const DEFAULT_SS_CATEGORIES: Record<string, string[]> = {
-  mg: ['Lesona Lehibe', 'Lesona Tanora Zokiny'],
+  mg: ['Lesona Lehibe', 'Lesona Tanora Zokiny', 'Lesona Zatovo'],
   fr: ['Classe des Adultes', 'InVerse', 'Division Interaméricaine'],
   en: [
     'Standard Adult',
@@ -116,7 +117,7 @@ export const writeCachedSsCategories = async (lang: string, categories: string[]
 };
 
 /** Fetches the category titles from the API index (groups). */
-export const fetchSsCategories = async (lang: string): Promise<string[]> => {
+async function fetchIndex(lang: string) {
   const bust = Date.now();
   let res: Response | null = null;
   for (const url of getSsIndexUrls(lang)) {
@@ -124,9 +125,26 @@ export const fetchSsCategories = async (lang: string): Promise<string[]> => {
     if (res?.ok) break;
   }
   if (!res?.ok) throw new Error(`Sabbath School index HTTP ${res?.status ?? 'unreachable'}`);
-  const data = await res.json();
+  return res.json();
+}
+
+export async function fetchSsGroups(lang: string) {
+  const key = 'ss_quarter_groups_' + lang;
+  const [data, fresh, cached] = await Promise.all([
+    fetchIndex(lang), fetchQuarterLabels(lang), AsyncStorage.getItem(key).catch(() => null),
+  ]);
+  let labels: Record<string, string> = {};
+  try { labels = JSON.parse(cached || '{}'); } catch {}
+  labels = { ...labels, ...fresh };
+  const next = JSON.stringify(labels);
+  if (next !== cached && Object.keys(fresh).length) await AsyncStorage.setItem(key, next).catch(() => {});
+  return regroup(data?.groups, labels);
+}
+
+export const fetchSsCategories = async (lang: string): Promise<string[]> => {
+  const groups = await fetchSsGroups(lang);
   const categories: string[] = [];
-  for (const group of data?.groups || []) {
+  for (const group of groups) {
     const title = typeof group?.title === 'string' ? group.title.trim() : '';
     if (title && !categories.includes(title)) categories.push(title);
   }
