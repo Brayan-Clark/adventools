@@ -25,7 +25,7 @@ module.exports = function withProjector(config) {
     fs.writeFileSync(path.join(root,'res/xml/projector_network.xml'), `<network-security-config>
   <base-config cleartextTrafficPermitted="false"/>
   <domain-config cleartextTrafficPermitted="true">
-    <domain>myprojector.invalid</domain>
+    <domain includeSubdomains="false">myprojector.invalid</domain>
   </domain-config>
 </network-security-config>`);
     // Preserve Metro access during local development.
