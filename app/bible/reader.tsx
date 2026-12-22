@@ -866,6 +866,14 @@ export default function BibleReader() {
                 <Text className="text-white font-bold">{wordSelectMode ? "Enregistrer l'étude" : "Mode Étude (Mots)"}</Text>
               </TouchableOpacity>
 
+              <TouchableOpacity className="bg-indigo-600/20 p-3 rounded-xl items-center" onPress={async()=>{
+                if(!selectedVerse)return;
+                const {propose}=await import('@/lib/projector');
+                propose({title:currentBookName+' '+chapter+':'+selectedVerse.verse,lyrics:selectedVerse.text});
+                setSelectedVerse(null);
+                router.push('/utiles/projector' as any);
+              }}><Text className="text-indigo-200 font-bold">+ MyProjector</Text></TouchableOpacity>
+
               <TouchableOpacity
                 onPress={() => {
                   shareVerse(selectedVerse!.verse, selectedVerse!.text);

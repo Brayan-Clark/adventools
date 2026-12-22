@@ -2,6 +2,14 @@
 
 Toutes les modifications notables apportées à ce projet seront documentées dans ce fichier.
 
+## [1.3.13] - 2026-12-22
+
+### Projection avec MyProjector
+- Préparez un programme dans Outils → MyProjector. Ajoutez les versets et les cantiques depuis leur fiche, insérez des annonces et réorganisez les interventions.
+- Partagez le fichier JSON pour conserver l’ordre et les références de playback. Les pistes sont à télécharger sur le PC.
+- Pour un envoi de texte sur le Wi-Fi privé, vérifiez l’adresse de la régie et relisez le brouillon dans le navigateur avant envoi. Utilisez MyProjector 0.6.1 ou une version ultérieure.
+- Les tests de partage et de validation de l’adresse locale sont désormais exécutés avant la construction de l’APK.
+
 ## [1.3.12] - 2026-12-21
 
 ### École du sabbat

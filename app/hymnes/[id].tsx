@@ -508,6 +508,13 @@ export default function HymneDetail() {
                 Tonalité: {hymn.c_key} • {hymn.c_categories || "Louange"}
               </Text>
             </View>
+            <TouchableOpacity className="mt-4 px-4 py-2 rounded-full bg-indigo-500/20" onPress={async()=>{
+              const {propose}=await import('@/lib/projector');
+              const playback=/^[a-z0-9_-]+$/i.test(hymn.c_playbacks||'')&&!/^(null|undefined)$/i.test(hymn.c_playbacks)
+                ?hymn.c_playbacks:dbName==='cantique.db'?'fihirana-adventista':undefined;
+              propose({title:hymn.c_num+' · '+hymn.c_title,number:String(hymn.c_num),lyrics:hymn.c_content||'',playback});
+              router.push('/utiles/projector' as any)
+            }}><Text className="text-indigo-200 font-bold">+ MyProjector</Text></TouchableOpacity>
             <View className="h-1 w-12 bg-pink-500 rounded-full mt-10 shadow-lg shadow-pink-500/50" />
           </View>
 

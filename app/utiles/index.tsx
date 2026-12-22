@@ -14,6 +14,10 @@ export default function UtilesIndex() {
 
   const RESOURCES = [
     {
+      id:'projector', title:'MyProjector', subtitle:'Préparer et partager un programme de projection',
+      icon:<List color="#818cf8" size={24}/>, color:'bg-indigo-500/10',path:'/utiles/projector'
+    },
+    {
       id: 'croyances',
       title: t('beliefs'),
       subtitle: t('beliefs_subtitle'),
