@@ -99,6 +99,8 @@ const FULL_PALETTE = [
     '#831843', '#9d174d', '#be123c', '#e11d48', '#f43f5e', '#fb7185', '#fda4af', '#fff1f2',
 ];
 
+const SermonPreview = React.lazy(() => import('@/components/notes/SermonPreview'));
+
 const NOTE_TEMPLATES = [
     {
         id: 'blank',
@@ -107,6 +109,28 @@ const NOTE_TEMPLATES = [
         description: 'Une page blanche pour vos pens\u00e9es spontan\u00e9es.',
         content: '',
         color: '#1e293b'
+    },
+    {
+        id: 'projector',
+        title: 'Sermon MyProjector',
+        icon: '🎤',
+        description: 'Préparer les diapositives et garder ses indications privées.',
+        content: `# Ny finoana
+Hebreo 11:1
+// Remplacez cet exemple et le titre de la note. Une ligne vide change de diapo.
+
+## 1. Matoky an’Andriamanitra
+Salamo 37:5
+// Raconter une expérience personnelle.
+
+## 2. Mandeha amin’ny finoana
+2 Korintiana 5:7
+// Lire le passage avec l’assemblée.
+
+## Antso
+Inona no dingana hataoko anio?
+// Terminer par une prière. Menu ⋯ → MyProjector pour préparer la projection.`,
+        color: '#4f46e5'
     },
     {
         id: 'bible_study',
@@ -414,6 +438,7 @@ export default function Notes() {
         setSelectedNoteIds([]);
         setIsMultiSelectActive(false);
     }, [selectedFolder, search]);
+    const [projectNote, setProjectNote] = useState(false);
     const [isPreviewMode, setIsPreviewMode] = useState(false);
     const [showHighlighter, setShowHighlighter] = useState(false);
     const [laserMode, setLaserMode] = useState<'off' | 'dot' | 'trail_red' | 'trail_highlight'>('off');
@@ -820,6 +845,7 @@ export default function Notes() {
     const closeNote = async () => {
         if (editingNote) {
             if (!(await saveEditor())) return;
+            setProjectNote(false);
             setEditingNote(null);
             router.setParams({ id: undefined });
         }
@@ -1715,6 +1741,10 @@ export default function Notes() {
                         </View>
                         {toolsOpen && (
                             <View className="flex-row flex-wrap px-2 pb-2">
+                                {editingNote?.type !== 'draw' && !editingNote?.isTrash && tool('MyProjector', <Mic size={18} color={ink} />, async () => {
+                                    Keyboard.dismiss();
+                                    if (await saveEditor()) setProjectNote(true);
+                                })}
                                 {tool(t('note_appearance'), <Palette size={18} color={ink} />, () => setShowColorPicker(true))}
                                 {tool(t('folder'), <Folder size={18} color={ink} />, () => setShowFolderModal(true))}
                                 {isPreviewMode ? (
@@ -2072,6 +2102,21 @@ export default function Notes() {
                 ]}
             />
 
+            {projectNote && editingNote && (
+                <React.Suspense fallback={<ActivityIndicator />}>
+                    <SermonPreview title={editingNote.title} content={editingNote.content}
+                        close={() => setProjectNote(false)}
+                        add={async part => {
+                            const { propose } = await import('@/lib/projector');
+                            propose(part);
+                            setProjectNote(false);
+                            setEditingNote(null);
+                            router.setParams({ id: undefined });
+                            router.push('/utiles/projector' as any);
+                        }} />
+                </React.Suspense>
+            )}
+
             <Modal visible={showVoiceModal} transparent animationType="slide">
                 <SafeAreaView className="flex-1 justify-end">
                     <View className="bg-[#1c2128] m-4 rounded-[40px] p-8 border border-white/10 items-center">
@@ -2277,7 +2322,7 @@ export default function Notes() {
                         </View>
                         <ScrollView className="max-h-[400px] mb-6">
                             {NOTE_TEMPLATES.map((tmpl) => {
-                                const IconComponent = tmpl.id === 'blank' ? StickyNote : (tmpl.id === 'bible_study' ? BookOpen : (tmpl.id === 'sermon' ? Mic : Footprints));
+                                const IconComponent = tmpl.id === 'blank' ? StickyNote : (tmpl.id === 'bible_study' ? BookOpen : (['sermon', 'projector'].includes(tmpl.id) ? Mic : Footprints));
                                 return (
                                     <TouchableOpacity key={tmpl.id} onPress={() => handleCreateNote('text', tmpl)} className="bg-white/5 p-6 rounded-3xl flex-row items-center mb-4 border border-white/10">
                                         <View style={{ backgroundColor: tmpl.color + '20' }} className="w-12 h-12 rounded-2xl items-center justify-center mr-4"><IconComponent size={24} color={tmpl.color} /></View>

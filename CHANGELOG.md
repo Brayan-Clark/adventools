@@ -2,6 +2,15 @@
 
 Toutes les modifications notables apportées à ce projet seront documentées dans ce fichier.
 
+## [1.3.16] - 2026-12-22
+
+### Des notes à la projection
+
+- Dans **Notes → ⋯ → MyProjector**, préparez une note existante ou utilisez le modèle **Sermon MyProjector** avec son exemple en malagasy.
+- Vérifiez les diapositives avec **Précédent** et **Suivant**. Une ligne vide change de diapositive. Commencez chaque ligne privée par `//` pour la garder dans la note.
+- Ajoutez les diapositives choisies au programme, envoyez le sermon seul ou partagez un fichier avec la régie. La copie du programme est indépendante du verrouillage de la note.
+- Avec MyProjector 0.6.4, le fichier du sermon seul peut compléter l’agenda en cours. Pour un texte de plus de 7 500 caractères, privilégiez le fichier.
+
 ## [1.3.15] - 2026-12-22
 
 ### Connexion et transfert vers MyProjector

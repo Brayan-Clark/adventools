@@ -43,3 +43,22 @@ test('Le code biblique accepte les espaces et reste distinct de la clé Wi-Fi',(
   assert.equal(originFor('https://10.42.0.1:11224/'),'https://10.42.0.1:11224');
   for(const code of ['','123','ruth-eden-12','eden-ruth-paul-luc-0099']) assert.throws(()=>sessionCode(code));
 });
+
+const {sermonSlides,sermonPart}=load("sermon");
+test("Sermon · une seule ligne, sans indications privées ni pièces jointes",()=>{
+ const slides=sermonSlides("# Finoana\r\nHebreo 11:1\n   // privé\n\n[image: file:///secret.jpg]\n---\n## Antso\n**Anio**");
+ assert.deepEqual(slides,["Finoana\nHebreo 11:1","Antso\nAnio"]);
+ const part=sermonPart("Test\n---\nAccueil",slides);
+ const items=agenda([part]).items;
+ assert.equal(items.length,1);
+ assert.equal(items[0].lyrics,slides.join("\n\n"));
+ assert.equal(decodeURIComponent(new URL(handoff("192.168.1.10",[part])).hash).split("\n---\n").length,1);
+ assert.throws(()=>sermonPart("Vide",sermonSlides("// secret")));
+});
+test("Sermon · découpe les longues notes et conserve le texte",()=>{
+ const text=("Mino isika. ".repeat(100)+"é".repeat(95)).trim();
+ const slides=sermonSlides(text);
+ assert.ok(slides.length>1);
+ assert.ok(slides.every(s=>s.split("\n").length<=4 && s.split("\n").every(l=>l.length<=38)));
+ assert.equal(slides.join("").replace(/\s/g,""),text.replace(/\s/g,""));
+});

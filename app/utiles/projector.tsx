@@ -11,7 +11,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { AppText as Text } from "@/components/ui/AppText";
 import { getSetting, setSetting } from "@/lib/user-storage";
-import { agenda, handoff, originFor, takeDraft, type Part } from "@/lib/projector";
+import { handoff, originFor, takeDraft, type Part } from "@/lib/projector";
 
 const Remote = React.lazy(() => import("@/components/ProjectorRemote"));
 const KEY = "projector_parts";
@@ -30,6 +30,7 @@ export default function Projector() {
       toggle(true);
     } catch { msg("Adresse du QR invalide. Recopiez celle du PC."); }
   }, [pc]);
+  const [solo, selectSolo] = useState<Part | null>(null);
   const [remote, toggle] = useState(false);
   const [opened, open] = useState(false);
   const [parts, set] = useState<Part[]>([]),
@@ -52,6 +53,7 @@ export default function Projector() {
   }
   async function save(next: Part[]) {
     await setSetting(KEY, next);
+    selectSolo(null);
     set(next);
   }
   useEffect(() => {
@@ -96,16 +98,7 @@ export default function Projector() {
     );
   }
   async function share() {
-    const files = await import("expo-file-system/legacy");
-    const sharing = await import("expo-sharing");
-    if (!files.cacheDirectory || !(await sharing.isAvailableAsync()))
-      throw Error("Partage indisponible");
-    const path = files.cacheDirectory + "programme-myprojector.json";
-    await files.writeAsStringAsync(path, JSON.stringify(agenda(parts)));
-    await sharing.shareAsync(path, {
-      mimeType: "application/json",
-      dialogTitle: "Agenda MyProjector",
-    });
+    await (await import("@/lib/shareAgenda")).shareAgenda(parts);
   }
   return (
     <SafeAreaView className="flex-1 bg-background-dark">
@@ -128,7 +121,13 @@ export default function Projector() {
       </View>
       {opened && <ScrollView style={{display:remote ? "flex" : "none"}} className="px-5" keyboardShouldPersistTaps="handled">
         <React.Suspense fallback={<Text className="text-white p-5">Ouverture…</Text>}>
-          <Remote key={qr} active={remote} host={host} address={address} parts={parts}/>
+          {solo && <View className="mt-4 rounded-xl bg-indigo-950 p-4">
+            <Text className="text-white font-bold">Envoi seul · {solo.title}</Text>
+            <TouchableOpacity onPress={() => selectSolo(null)}>
+              <Text className="mt-2 text-indigo-200">Revenir au programme entier</Text>
+            </TouchableOpacity>
+          </View>}
+          <Remote key={qr} active={remote} host={host} address={address} parts={solo ? [solo] : parts}/>
         </React.Suspense>
       </ScrollView>}
       <ScrollView style={{display:remote ? "none" : "flex"}} className="px-5" keyboardShouldPersistTaps="handled">
@@ -136,7 +135,7 @@ export default function Projector() {
           MON PROGRAMME · {parts.length}
         </Text>
         <Text className="text-slate-400 my-3">
-          Ajoutez un verset depuis la Bible, un chant depuis le recueil ou une
+          Depuis Notes → ⋯ → MyProjector, ajoutez un sermon. Ajoutez aussi un verset, un chant ou une
           annonce ci-dessous. Le programme reste sur ce téléphone.
         </Text>
         {!!notice && (
@@ -147,7 +146,7 @@ export default function Projector() {
             {notice}
           </Text>
         )}
-        {!!parts.length && <TouchableOpacity onPress={() => {open(true);toggle(true);}}
+        {!!parts.length && <TouchableOpacity onPress={() => {selectSolo(null);open(true);toggle(true);}}
           className="mb-4 rounded-xl bg-indigo-600 p-4">
           <Text className="text-white font-bold text-center">Transférer au PC · {parts.length} élément(s)</Text>
           <Text className="text-indigo-100 text-center text-xs">Télécommande → Envoyer mon programme</Text>
@@ -163,6 +162,9 @@ export default function Projector() {
             <Text numberOfLines={2} className="text-slate-400 mt-1">
               {p.lyrics}
             </Text>
+            {p.title.startsWith("Sermon · ") && <TouchableOpacity onPress={() => { selectSolo(p); open(true); toggle(true); }}>
+              <Text className="text-teal-200 pt-3 font-bold">Envoyer ce sermon seul · {p.lyrics.split(/\n\s*\n/).length} diapo(s)</Text>
+            </TouchableOpacity>}
             <View className="flex-row items-center mt-2">
               {i > 0 && (
                 <TouchableOpacity disabled={busy} onPress={() => move(i, -1)}>

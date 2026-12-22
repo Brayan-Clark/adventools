@@ -116,7 +116,7 @@ export default function ProjectorRemote({active: selected, host, address, parts}
       onPress={() => {
         if (action === "live" || action === "message" || action.startsWith("item-"))
           Alert.alert(action === "message" ? "Envoyer les textes à la régie ?" : title + " ?",
-            action === "message" ? "Les textes du programme seront transmis au PC." : "Cette action modifie la projection.",
+            action === "message" ? (sermon ? parts[0].title + " sera transmis au PC." : "Les textes du programme seront transmis au PC.") : "Cette action modifie la projection.",
             [{ text:"Annuler", style:"cancel" }, { text:"Confirmer", onPress:() => void send(action) }]);
         else void send(action);
       }}>
@@ -124,6 +124,7 @@ export default function ProjectorRemote({active: selected, host, address, parts}
       <Text className="text-white font-bold text-center shrink">{title}</Text>
       {action === "next" && <ChevronRight color="white" size={18}/>}
     </TouchableOpacity>;
+  const sermon = parts.length === 1 && parts[0].title.startsWith("Sermon · ");
   const index = screen?.agendaIndex;
   const adjacent = typeof index === "number" && Number.isInteger(index) ? index : undefined;
   return <View className="gap-3 mt-5 mb-8">
@@ -162,7 +163,7 @@ export default function ProjectorRemote({active: selected, host, address, parts}
     {screen?.role === "reader" && <Text className="text-amber-200">Demandez le rôle Prédicateur ou Opérateur sur le PC pour envoyer votre programme.</Text>}
     {!!notice && <Text accessibilityLiveRegion="polite" className="text-teal-200">{notice}</Text>}
     {screen && !error && screen.role !== "reader" && <>
-      {!!parts.length && <View className="flex-row">{control("message","Envoyer mon programme · " + parts.length, true)}</View>}
+      {!!parts.length && <View className="flex-row">{control("message",sermon ? "Envoyer ce sermon" : "Envoyer mon programme · " + parts.length, true)}</View>}
       {screen.role === "operator" && adjacent !== undefined && !!screen.agenda?.length && (
         <View className="gap-2">
           <Text className="text-indigo-200 font-bold">PROGRAMME DU PC</Text>
