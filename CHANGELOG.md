@@ -2,6 +2,15 @@
 
 Toutes les modifications notables apportées à ce projet seront documentées dans ce fichier.
 
+## [1.3.15] - 2026-12-22
+
+### Connexion et transfert vers MyProjector
+
+- Avec MyProjector 0.6.3, scannez le QR Adventools du PC pour remplir son adresse. Saisissez le code de session et faites valider votre téléphone sur le PC.
+- Dans votre préparation, touchez **Transférer au PC** puis **Envoyer mon programme**. Sur le PC, choisissez **Ajouter à l’agenda**. Le rôle Prédicateur ou Opérateur est nécessaire.
+- En mode Opérateur, passez directement au prochain élément du programme. Les boutons de navigation entre diapositives restent disponibles.
+- La télécommande indique l’adresse Wi-Fi du téléphone quand elle est disponible et aide à identifier les problèmes de connexion.
+
 ## [1.3.14] - 2026-12-22
 
 ### Télécommande intégrée

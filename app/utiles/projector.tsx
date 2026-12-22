@@ -8,15 +8,28 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router";
 import { AppText as Text } from "@/components/ui/AppText";
 import { getSetting, setSetting } from "@/lib/user-storage";
-import { agenda, handoff, takeDraft, type Part } from "@/lib/projector";
+import { agenda, handoff, originFor, takeDraft, type Part } from "@/lib/projector";
 
 const Remote = React.lazy(() => import("@/components/ProjectorRemote"));
 const KEY = "projector_parts";
 export default function Projector() {
   const router = useRouter();
+  const { pc } = useLocalSearchParams<{ pc?: string }>();
+  const [qr, setQr] = useState("");
+  // Only prefill a local address. A QR never grants access or sends a code.
+  useEffect(() => {
+    if (typeof pc !== "string") return;
+    try {
+      const url = originFor(pc);
+      setQr(url);
+      address(url);
+      open(true);
+      toggle(true);
+    } catch { msg("Adresse du QR invalide. Recopiez celle du PC."); }
+  }, [pc]);
   const [remote, toggle] = useState(false);
   const [opened, open] = useState(false);
   const [parts, set] = useState<Part[]>([]),
@@ -47,7 +60,8 @@ export default function Projector() {
     void run(async () => {
       const previous = await getSetting<Part[]>(KEY, []);
       const current = takeDraft();
-      address(await getSetting("projector_host", ""));
+      const saved = await getSetting<string>("projector_host", "");
+      address(value => value || saved);
       set(previous);
       if (current) {
         await save([...previous, current]);
@@ -114,7 +128,7 @@ export default function Projector() {
       </View>
       {opened && <ScrollView style={{display:remote ? "flex" : "none"}} className="px-5" keyboardShouldPersistTaps="handled">
         <React.Suspense fallback={<Text className="text-white p-5">Ouverture…</Text>}>
-          <Remote active={remote} host={host} address={address} parts={parts}/>
+          <Remote key={qr} active={remote} host={host} address={address} parts={parts}/>
         </React.Suspense>
       </ScrollView>}
       <ScrollView style={{display:remote ? "none" : "flex"}} className="px-5" keyboardShouldPersistTaps="handled">
@@ -133,6 +147,11 @@ export default function Projector() {
             {notice}
           </Text>
         )}
+        {!!parts.length && <TouchableOpacity onPress={() => {open(true);toggle(true);}}
+          className="mb-4 rounded-xl bg-indigo-600 p-4">
+          <Text className="text-white font-bold text-center">Transférer au PC · {parts.length} élément(s)</Text>
+          <Text className="text-indigo-100 text-center text-xs">Télécommande → Envoyer mon programme</Text>
+        </TouchableOpacity>}
         {parts.map((p, i) => (
           <View
             key={i}
@@ -208,7 +227,7 @@ export default function Projector() {
         </TouchableOpacity>
         {!!parts.length && (
           <>
-            <Text className="mt-5 text-blue-300 font-bold">VERS LA RÉGIE</Text>
+            <Text className="mt-5 text-blue-300 font-bold">AUTRES MÉTHODES</Text>
             <Text className="text-slate-400 my-2">
               Pour une commande directe, utilisez l’onglet Télécommande. Pour le navigateur, entrez l’adresse visible dans
               Bibliothèque → Télécommande sur le PC. Pour conserver les liens

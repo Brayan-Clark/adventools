@@ -11,7 +11,7 @@ type Session = { origin: string; device: string; code: string };
 type Screen = {
   role: "reader" | "speaker" | "operator";
   title?: string; live?: boolean; base?: boolean; current?: string; next?: string;
-  slide?: number; slides?: number; agenda?: string[];
+  agendaIndex?: number; slide?: number; slides?: number; agenda?: string[];
 };
 const roles = { reader: "Lecture seule", speaker: "Prédicateur", operator: "Opérateur" };
 const request = (s: Session, path: string, body = ""): Promise<{status:number; data:string}> =>
@@ -22,10 +22,20 @@ export default function ProjectorRemote({active: selected, host, address, parts}
   host: string; address: (value: string) => void; parts: Part[];
 }) {
   const focused = useIsFocused();
+  const [error, report] = useState("");
+  const [phone, setPhone] = useState("");
+  useEffect(() => {
+    if (!selected || !focused) return;
+    let live = true;
+    import("@react-native-community/netinfo").then(({ default: network }) => network.fetch("wifi"))
+      .then(net => {
+        if (live) setPhone(net.details && "ipAddress" in net.details && typeof net.details.ipAddress === "string" ? net.details.ipAddress : "");
+      }).catch(() => {});
+    return () => { live = false; };
+  }, [selected, focused, error]);
   const [code, enter] = useState("");
   const [session, connect] = useState<Session>();
   const [screen, update] = useState<Screen>();
-  const [error, report] = useState("");
   const [notice, notify] = useState("");
   const [busy, wait] = useState(false);
   const [expanded, expand] = useState(false);
@@ -43,7 +53,7 @@ export default function ProjectorRemote({active: selected, host, address, parts}
       const device = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
       const s = {origin, device, code:sessionCode(code)};
       report(""); notify(""); current.current = s; connect(s);
-      void setSetting("projector_host", host.trim()).catch(() => {});
+
     } catch (e) {report(String(e));}
   }
   useEffect(() => {
@@ -54,6 +64,7 @@ export default function ProjectorRemote({active: selected, host, address, parts}
     if (!session || !visible || !selected || !focused) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    let remembered = false;
     const poll = async () => {
       let delay = 1600;
       try {
@@ -70,10 +81,14 @@ export default function ProjectorRemote({active: selected, host, address, parts}
               || (data.agenda != null && (!Array.isArray(data.agenda) || data.agenda.some(v => typeof v !== "string")))) throw Error();
           update(data);
         }
+        if (!remembered) {
+          remembered = true;
+          void setSetting("projector_host", session.origin).catch(() => {});
+        }
         report("");
       } catch {
         if (!active || current.current !== session) return;
-        report("Connexion interrompue. Vérifiez le Wi-Fi, l’adresse et le port 11224. Nouvelle tentative automatique.");
+        report("PC inaccessible. Comparez son adresse avec celle affichée dans MyProjector. Sur Linux, vérifiez le pare-feu du PC pour ce téléphone (TCP 11224). Nouvelle tentative automatique.");
         delay = 4000;
       }
       if (active && current.current === session) timer = setTimeout(poll, delay);
@@ -91,7 +106,7 @@ export default function ProjectorRemote({active: selected, host, address, parts}
         message ? JSON.stringify(programText(parts)) : "");
       if (session !== current.current) return;
       if (r.status !== 200) throw Error("Commande refusée. Vérifiez le rôle accordé sur le PC.");
-      if (message) notify("Programme envoyé à la régie pour validation.");
+      if (message) notify("Envoyé. Sur le PC, cliquez sur Retour à la régie puis Ajouter à l’agenda.");
     } catch (e) { if (session === current.current) notify(String(e)); }
     finally { sending.current = false; wait(false); }
   }
@@ -109,14 +124,17 @@ export default function ProjectorRemote({active: selected, host, address, parts}
       <Text className="text-white font-bold text-center shrink">{title}</Text>
       {action === "next" && <ChevronRight color="white" size={18}/>}
     </TouchableOpacity>;
+  const index = screen?.agendaIndex;
+  const adjacent = typeof index === "number" && Number.isInteger(index) ? index : undefined;
   return <View className="gap-3 mt-5 mb-8">
+    {!!phone && (!screen || !!error) && <Text selectable className="text-teal-200">Adresse Wi-Fi de ce téléphone · {phone}</Text>}
     {!session ? <>
       <View className="flex-row items-center gap-2"><Wifi size={20} color="#a5b4fc"/><Text className="font-bold text-indigo-200">CONNEXION À LA RÉGIE</Text></View>
-      <Text className="text-slate-300">Sur le PC, activez Bibliothèque → Télécommande. Rejoignez le même Wi-Fi et restez connecté même sans Internet.</Text>
-      <Text className="text-slate-300">Adresse du PC</Text>
+      <Text className="text-slate-300">1. Rejoignez le même Wi-Fi que le PC. Aucun partage supplémentaire n’est nécessaire. Sur le PC, activez Bibliothèque → Télécommande.</Text>
+      <Text className="text-slate-300">2. Adresse actuelle du PC · vérifiez-la à chaque séance</Text>
       <TextInput autoCapitalize="none" autoCorrect={false} placeholder="192.168.1.20:11224" placeholderTextColor="#94a3b8"
         value={host} onChangeText={address} className="bg-slate-900 rounded-2xl p-4 text-white"/>
-      <Text className="text-slate-300">Code de session affiché sur le PC</Text>
+      <Text className="text-slate-300">3. Code de session affiché sur le PC</Text>
       <TextInput autoCapitalize="none" autoCorrect={false} placeholder="ruth-eden-007" placeholderTextColor="#94a3b8"
         value={code} onChangeText={enter} maxLength={40} onSubmitEditing={join} className="bg-slate-900 rounded-2xl p-4 text-white"/>
       {!host.trim().startsWith("https://") && <Text className="text-xs text-amber-200">HTTP sans chiffrement · utilisez un Wi-Fi privé de confiance.</Text>}
@@ -141,19 +159,29 @@ export default function ProjectorRemote({active: selected, host, address, parts}
       <TouchableOpacity onPress={leave} className="py-2"><Text className="text-center text-indigo-200">{screen ? "Déconnecter" : "Annuler"} · {session.origin}</Text></TouchableOpacity>
     </>}
     {!!error && <Text accessibilityLiveRegion="polite" className="text-amber-300">{error}</Text>}
+    {screen?.role === "reader" && <Text className="text-amber-200">Demandez le rôle Prédicateur ou Opérateur sur le PC pour envoyer votre programme.</Text>}
     {!!notice && <Text accessibilityLiveRegion="polite" className="text-teal-200">{notice}</Text>}
     {screen && !error && screen.role !== "reader" && <>
+      {!!parts.length && <View className="flex-row">{control("message","Envoyer mon programme · " + parts.length, true)}</View>}
+      {screen.role === "operator" && adjacent !== undefined && !!screen.agenda?.length && (
+        <View className="gap-2">
+          <Text className="text-indigo-200 font-bold">PROGRAMME DU PC</Text>
+          {adjacent > 0 && <View className="flex-row">{control("item-"+(adjacent-1),"← " + screen.agenda[adjacent-1])}</View>}
+          {adjacent + 1 < screen.agenda.length && <View className="flex-row">{control("item-"+(adjacent+1),(adjacent < 0 ? "Commencer · " : "Suite · ") + screen.agenda[adjacent+1],true)}</View>}
+        </View>
+      )}
+      <Text className="text-slate-300 text-xs">DIAPOSITIVES · à la fin, Suivant revient à l’accueil</Text>
       <View className="flex-row gap-2">{control("prev","Précédent")}{control("next","Suivant",true)}</View>
       {screen.role === "operator" && <>
         <View className="flex-row gap-2">{control("base","Accueil")}{control("hide","Texte")}</View>
         <View className="flex-row gap-2">{control("black","Écran noir")}{control("normal","Rétablir")}</View>
         <View className="flex-row">{control("live",screen.live ? "Arrêter la projection" : "Lancer la projection")}</View>
         {!!screen.agenda?.length && <TouchableOpacity onPress={() => expand(!expanded)} className="py-3">
-          <Text className="text-indigo-200 font-bold">Agenda du PC · {screen.agenda.length} {expanded ? "▴" : "▾"}</Text>
+          <Text className="text-indigo-200 font-bold">Choisir dans l’agenda du PC · {screen.agenda.length} {expanded ? "▴" : "▾"}</Text>
         </TouchableOpacity>}
         {expanded && screen.agenda?.map((name,i) => <View className="flex-row" key={i}>{control("item-"+i,(i+1)+" · "+name)}</View>)}
       </>}
-      {!!parts.length && <View className="flex-row">{control("message","Envoyer mon programme")}</View>}
+
     </>}
   </View>;
 }
