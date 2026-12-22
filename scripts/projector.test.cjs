@@ -36,3 +36,10 @@ test('Le transfert cible le réseau local et garde les textes dans le fragment',
  for(const host of ['8.8.8.8','192.168.0.1@example.org','172.32.2.1','10.1.1.1:80','10.1.1.999'])assert.throws(()=>handoff(host,[song]));
  assert.throws(()=>handoff('10.2.0.2',[{title:'Test',lyrics:'a'.repeat(7501)}]));
 });
+test('Le code biblique accepte les espaces et reste distinct de la clé Wi-Fi',()=>{
+  const { sessionCode,originFor } = load('projector');
+  assert.equal(sessionCode('Ruth Eden-007'), 'rutheden007');
+  assert.equal(sessionCode('000001'),'000001');
+  assert.equal(originFor('https://10.42.0.1:11224/'),'https://10.42.0.1:11224');
+  for(const code of ['','123','ruth-eden-12','eden-ruth-paul-luc-0099']) assert.throws(()=>sessionCode(code));
+});

@@ -33,7 +33,7 @@ export function agenda(parts: Part[]) {
     })),
   };
 }
-export function handoff(host: string, parts: Part[]) {
+export function originFor(host: string) {
   const match = host
     .trim()
     .match(
@@ -50,14 +50,20 @@ export function handoff(host: string, parts: Part[]) {
     !(a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168))
   )
     throw Error("Utilisez le Wi-Fi privé de la régie.");
+  return (match[1] || "http") + "://" + ip.join(".") + ":11224";
+}
+export function sessionCode(value: string) {
+  const code = value.trim().toLowerCase().replace(/[\s-]/g, "");
+  if (!/^(?:[a-z]{4,16}\d{3}|\d{6})$/.test(code))
+    throw Error("Entrez le code de session du PC, par exemple ruth-eden-007.");
+  return code;
+}
+export function programText(parts: Part[]) {
   const text = parts.map((p) => p.title + "\n" + p.lyrics).join("\n---\n");
   if (!text.trim() || text.length > 7500)
     throw Error("Utilisez le fichier agenda pour les programmes longs.");
-  return (
-    (match[1] || "http") +
-    "://" +
-    ip.join(".") +
-    ":11224/#adventools=" +
-    encodeURIComponent(text)
-  );
+  return text;
+}
+export function handoff(host: string, parts: Part[]) {
+  return originFor(host) + "/#adventools=" + encodeURIComponent(programText(parts));
 }

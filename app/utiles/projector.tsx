@@ -13,9 +13,12 @@ import { AppText as Text } from "@/components/ui/AppText";
 import { getSetting, setSetting } from "@/lib/user-storage";
 import { agenda, handoff, takeDraft, type Part } from "@/lib/projector";
 
+const Remote = React.lazy(() => import("@/components/ProjectorRemote"));
 const KEY = "projector_parts";
 export default function Projector() {
   const router = useRouter();
+  const [remote, toggle] = useState(false);
+  const [opened, open] = useState(false);
   const [parts, set] = useState<Part[]>([]),
     [host, address] = useState(""),
     [title, name] = useState(""),
@@ -101,7 +104,20 @@ export default function Projector() {
         </TouchableOpacity>
         <Text className="text-xl font-bold text-white">MyProjector</Text>
       </View>
-      <ScrollView className="px-5" keyboardShouldPersistTaps="handled">
+      <View className="mx-5 mt-4 p-1 bg-slate-900 rounded-2xl flex-row">
+        {["Programme", "Télécommande"].map((name,i) => (
+          <TouchableOpacity key={name} onPress={() => { if (i === 1) open(true); toggle(i === 1); }}
+            className={`flex-1 p-3 rounded-xl ${remote === (i === 1) ? "bg-indigo-600" : ""}`}>
+            <Text className="text-center font-bold text-white">{name}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {opened && <ScrollView style={{display:remote ? "flex" : "none"}} className="px-5" keyboardShouldPersistTaps="handled">
+        <React.Suspense fallback={<Text className="text-white p-5">Ouverture…</Text>}>
+          <Remote active={remote} host={host} address={address} parts={parts}/>
+        </React.Suspense>
+      </ScrollView>}
+      <ScrollView style={{display:remote ? "none" : "flex"}} className="px-5" keyboardShouldPersistTaps="handled">
         <Text className="text-blue-300 font-bold mt-6">
           MON PROGRAMME · {parts.length}
         </Text>
@@ -194,7 +210,7 @@ export default function Projector() {
           <>
             <Text className="mt-5 text-blue-300 font-bold">VERS LA RÉGIE</Text>
             <Text className="text-slate-400 my-2">
-              Pour envoyer les textes, entrez l’adresse visible dans
+              Pour une commande directe, utilisez l’onglet Télécommande. Pour le navigateur, entrez l’adresse visible dans
               Bibliothèque → Télécommande sur le PC. Pour conserver les liens
               vers les playbacks, partagez le fichier JSON.
             </Text>
@@ -219,7 +235,7 @@ export default function Projector() {
               }}
             >
               <Text className="text-center text-white font-bold">
-                Ouvrir la télécommande Wi-Fi
+                Ouvrir dans le navigateur
               </Text>
             </TouchableOpacity>
             <TouchableOpacity

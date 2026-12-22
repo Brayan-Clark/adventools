@@ -2,6 +2,15 @@
 
 Toutes les modifications notables apportées à ce projet seront documentées dans ce fichier.
 
+## [1.3.14] - 2026-12-22
+
+### Télécommande intégrée
+
+- Avec MyProjector 0.6.2, activez la télécommande sur le PC, puis ouvrez **Outils → MyProjector → Télécommande** sur Android.
+- Sur le même Wi-Fi privé, entrez l’adresse du PC et le code de session. Comparez les identifiants et attribuez un rôle sur le PC.
+- Suivez la diapositive actuelle et la suivante. Selon votre rôle, naviguez, pilotez le direct ou envoyez votre programme à la régie.
+- La télécommande peut utiliser le point d’accès du PC sans Internet. Les actualisations s’arrêtent quand vous quittez son écran.
+
 ## [1.3.13] - 2026-12-22
 
 ### Projection avec MyProjector
