@@ -657,3 +657,12 @@ export async function migrateFromAsyncStorage() {
     }
 }
 
+
+
+export async function preachingNotes() {
+    const database = await initUserStorage();
+    const rows = await database.getAllAsync<{id:string,title:string,date:string,content:string}>(
+        "SELECT id,title,date,content FROM notes WHERE type='text' AND COALESCE(is_locked,0)=0 AND COALESCE(is_trash,0)=0 ORDER BY date DESC LIMIT 300"
+    );
+    return rows.map(row => ({...row,content: row.content ? decryptData(row.content) : ""})).filter(row=>row.content);
+}

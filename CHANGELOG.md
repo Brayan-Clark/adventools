@@ -2,6 +2,16 @@
 
 Toutes les modifications notables apportées à ce projet seront documentées dans ce fichier.
 
+## [1.3.17] - 2026-12-23
+
+### Une séance MyProjector pour préparer et présenter
+
+- **Programme** et **Projection** conservent votre autorisation quand vous ouvrez Notes et revenez avec un sermon. Le menu de séance demande confirmation avant de vous déconnecter. La fermeture complète de l’application termine la séance.
+- Dans **Programme**, modifiez vos textes, ajoutez des versets, citations ou photos et importez un fichier agenda compatible. Les photos passent par le fichier JSON.
+- Dans **Projection → Mode prédicateur**, retrouvez une note déverrouillée par thème, date ou passage et suivez le temps restant. Gardez ce mode ouvert pour les vibrations. Les notes privées restent sur le téléphone.
+- Avec MyProjector 0.6.5, recevez une consigne et acceptez une copie des textes partagés par la régie. Pour l’accès à distance, configurez Tailscale sur les deux appareils puis utilisez le QR VPN du PC.
+- Les requêtes sont suspendues en dehors de Projection. Plusieurs dépendances ont reçu des correctifs de sécurité.
+
 ## [1.3.16] - 2026-12-22
 
 ### Des notes à la projection

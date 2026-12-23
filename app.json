@@ -2,7 +2,7 @@
   "expo": {
     "name": "Adventools",
     "slug": "adventools",
-    "version": "1.3.16",
+    "version": "1.3.17",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "adventools",
@@ -33,6 +33,7 @@
       "softwareKeyboardLayoutMode": "resize",
       "predictiveBackGestureEnabled": false,
       "permissions": [
+        "android.permission.VIBRATE",
         "android.permission.ACCESS_NETWORK_STATE",
         "RECORD_AUDIO",
         "CAMERA",
@@ -50,7 +51,7 @@
         "USE_EXACT_ALARM",
         "RECEIVE_BOOT_COMPLETED"
       ],
-      "versionCode": 19,
+      "versionCode": 20,
       "newArchEnabled": true
     },
     "web": {

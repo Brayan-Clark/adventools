@@ -62,3 +62,55 @@ test("Sermon · découpe les longues notes et conserve le texte",()=>{
  assert.ok(slides.every(s=>s.split("\n").length<=4 && s.split("\n").every(l=>l.length<=38)));
  assert.equal(slides.join("").replace(/\s/g,""),text.replace(/\s/g,""));
 });
+
+test("La séance survit à la navigation et ignore les réponses d’un ancien PC", () => {
+  const { begin, finish, refresh, snapshot, subscribe } = load("projector-session");
+  const url = "http://192.168.0.10:11224";
+  let events = 0;
+  const stop = subscribe(() => events++);
+  begin(url, "rutheden007");
+  const first = snapshot().session;
+  assert.match(first.device, /^[a-f0-9]{32}$/);
+  refresh(first, "operator");
+  stop();
+  // Retour depuis Notes et perte temporaire du réseau.
+  assert.equal(snapshot().session, first);
+  refresh(first, undefined, true);
+  begin("http://192.168.0.12:11224", "autre123");
+  assert.equal(snapshot().session, first);
+  assert.equal(snapshot().offline, true);
+  refresh(first, "speaker");
+  assert.equal(snapshot().role, "speaker");
+  assert.equal(events, 2);
+  finish(first);
+  assert.equal(snapshot().session, undefined);
+  begin(url, "rutheden007");
+  const second = snapshot().session;
+  assert.notEqual(first.device, second.device);
+  refresh(first, "operator");
+  finish(first, true);
+  assert.equal(snapshot().session, second);
+  assert.equal(snapshot().role, undefined);
+  finish(second, true);
+  assert.deepEqual(snapshot(), { refused: true });
+});
+
+test('VPN limité au réseau privé et sans transfert navigateur',()=>{
+ const {originFor,handoff}=load('projector');
+ for(const b of [64,127])assert.equal(originFor('100.'+b+'.1.2'),'http://100.'+b+'.1.2:11224');
+ for(const b of [63,128])assert.throws(()=>originFor('100.'+b+'.1.2'));
+ assert.throws(()=>handoff('100.70.1.2',[song]));
+});
+test('Réception contrôlée et minuterie',()=>{
+ const {receiveParts,mergeParts,timeLeft,programText}=load('projector');
+ const rows=receiveParts([{title:'Jean',lyrics:'Texte',operatorNote:'secret'}]);
+ assert.deepEqual(rows,[{title:'Jean',lyrics:'Texte'}]);
+ assert.equal(mergeParts(rows,rows).length,1);
+ assert.throws(()=>receiveParts(Array(201).fill(song)));
+ assert.throws(()=>receiveParts([{title:'Jean',lyrics:'file://path',type:'image'}],true));
+ const photo={title:'Photo',lyrics:'Image',image:'data:image/jpeg;base64,/9j/QQ=='};
+ assert.throws(()=>programText([photo]));
+ assert.equal(receiveParts(agenda([photo]).items,true)[0].image,photo.image);
+ assert.equal(timeLeft(2001,1000),2);
+ assert.equal(timeLeft(2001,3000),0);
+});

@@ -80,7 +80,7 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Tests des notes, de la lecture vocale et des leçons
-        run: node --test scripts/tts.test.cjs scripts/notes.test.cjs scripts/lessons.test.cjs scripts/projector.test.cjs
+        run: node --test scripts/tts.test.cjs scripts/notes.test.cjs scripts/lessons.test.cjs scripts/projector.test.cjs scripts/projector-navigation.test.cjs
 
       - name: Générer le projet natif
         run: npx expo prebuild --platform android --no-install
