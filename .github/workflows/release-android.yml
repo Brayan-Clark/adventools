@@ -35,7 +35,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - uses: actions/setup-java@v4
@@ -74,6 +74,7 @@ jobs:
           echo "--- notes extraites ---"
           cat RELEASE_NOTES.md
 
+      - run: npm install --global npm@11.18.0
       - run: npm ci
 
       - name: Contrôle TypeScript
